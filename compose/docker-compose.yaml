@@ -57,6 +57,8 @@ services:
         BUILD_JOBS: ${CYEXTV_BUILD_JOBS:-}
         CYEX_TV_BUILD_SHA: ${CYEX_TV_BUILD_SHA:-}
     image: cyex-tv-api:local
+    # The API lets open requests finish for up to 20 s on shutdown; Docker's default 10 s would cut that short.
+    stop_grace_period: 30s
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/api.env"]
     environment:
       CYEX_TV_BIND: 0.0.0.0:8080
