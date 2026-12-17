@@ -2,6 +2,11 @@
 
 PLAN.md Phase 9. Every box is ticked before cyex.tv is announced.
 
+On the server, `scripts/prelaunch.sh` checks most of these boxes and prints what still fails
+(`--send-test-alert` also posts one message to the alert webhook). It changes nothing and prints
+no values. The boxes it can't check (real sign-ins, a real purchase, the origin from outside) are
+listed at its end.
+
 ## The platform
 - [ ] Production is up: `https://api.cyex.tv/health` and `/health/ready` answer `ok`.
 - [ ] Sign-in works with a real Twitch account and a real Kick account, and linking both.
