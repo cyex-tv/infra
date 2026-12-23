@@ -5,7 +5,7 @@
 | Path | What |
 |---|---|
 | `/srv/cyex-tv/infra` | this repo, cloned |
-| `/srv/cyex-tv/infra/env` | the real env files (`db.env`, `api.env`, `events.env`, `worker.env`, `check.env`, optionally `backup.env` and `compose.env`). Gitignored (`env/*.env`), directory `750` and files `640`, `root:docker`. Never committed |
+| `/srv/cyex-tv/infra/env` | the real env files (`db.env`, `api.env`, `events.env`, `worker.env`, `check.env`, optionally `media-worker.env`, `backup.env` and `compose.env`). Gitignored (`env/*.env`), directory `750` and files `640`, `root:docker`. Never committed |
 | `/srv/cyex-tv/platform` | the cyex-tv/platform checkout the images build from |
 
 `CYEXTV_ENV_DIR` overrides the env location everywhere (compose, install, preflight, the cron
@@ -68,6 +68,9 @@ the containers that changed and checks that api, events and web answer. The Rust
 cores (`CYEXTV_BUILD_JOBS=4 scripts/deploy.sh` for more) and keeps its compiled dependencies
 between builds, so a normal deploy compiles only what changed: the site stays responsive during
 the build, and the swap itself is a few seconds per service. A failed build changes nothing.
+
+With `media-worker.env` in place the media worker is built and swapped too
+(`docs/offline-screens.md`). Its first build also compiles ffmpeg, which takes some minutes.
 
 Avoid `docker compose up -d --build` for updates: it builds with every core while the site runs
 on the same machine.
