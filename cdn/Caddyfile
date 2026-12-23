@@ -1,4 +1,4 @@
-# cdn.cyex.tv: serves /emotes/* and /cosmetics/* from the bucket folder, read-only, and nothing
+# cdn.cyex.tv: serves /emotes/*, /cosmetics/* and /avatars/* from the bucket folder, read-only, and nothing
 # else. Every number below can be changed from env/cdn.env (docs/self-hosted-cdn.md); the value
 # after the colon is the default. Comment a variable out to get its default; don't set it empty.
 {
@@ -61,8 +61,8 @@ http://{$CDN_HOST:cdn.cyex.tv}, :80 {
 		header @badmethod Allow "GET, HEAD"
 		respond @badmethod "method not allowed" 405
 
-		# Only these two folders. /originals/ and anything new stays closed until listed here.
-		@public path /emotes/* /cosmetics/*
+		# Only these three folders. /originals/ and anything new stays closed until listed here.
+		@public path /emotes/* /cosmetics/* /avatars/*
 		header @public {
 			Cache-Control "public, max-age=31536000, immutable"
 			Access-Control-Allow-Origin "*"
