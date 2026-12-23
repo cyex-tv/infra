@@ -128,7 +128,10 @@ services:
       target: media-worker
       args: *rust-build
     image: cyex-tv-media-worker:local
-    env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/media-worker.env"]
+    env_file:
+      # Not required, so a host without offline screens never trips over the missing file.
+      - path: "${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/media-worker.env"
+        required: false
     environment:
       CYEX_TV_MEDIA_TEMP: /work
       # /metrics on the private network only; monitoring/check.sh reads it.
