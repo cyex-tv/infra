@@ -111,6 +111,18 @@ if [ -n "$worker" ]; then
     fi
 fi
 
+# The media worker, where offline screens are set up (docs/offline-screens.md).
+if [ -e "$ENV_DIR/media-worker.env" ]; then
+    media=$(container tv-media-worker)
+    if [ -z "$media" ]; then
+        report media-worker fail "the media worker container is not running"
+    elif ! docker exec "$media" curl -fs -m 5 http://127.0.0.1:9100/metrics > /dev/null; then
+        report media-worker fail "the media worker's metrics do not answer"
+    else
+        report media-worker ok ""
+    fi
+fi
+
 # 4. Disk.
 used=$(df --output=pcent "$DISK_PATH" | tail -n 1 | tr -dc '0-9')
 if [ "${used:-0}" -ge "$DISK_MAX" ]; then

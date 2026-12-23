@@ -45,6 +45,7 @@ A check alerts after failing twice in a row (about 10 minutes), and again when i
 | `cdn-origin` | (hourly) a file the edge cache doesn't hold yet takes more than 3 s to start (`CYEXTV_CDN_MISS_MAX`): the way through the tunnel to tv-cdn is slow, and every first view of a picture waits that long |
 | `worker` | the worker isn't running, or its metrics don't answer |
 | `worker-db` | the worker can't reach `tv-db` |
+| `media-worker` | (only with `media-worker.env`) the media worker isn't running, or its metrics don't answer |
 | `queue` | more than 100 jobs are due (the worker is stuck or too slow) |
 | `storage` | `storage answered` errors in the worker's log in the last 10 minutes (tv-s3 or R2) |
 | `disk` | the Docker disk is 80 % full or more |
