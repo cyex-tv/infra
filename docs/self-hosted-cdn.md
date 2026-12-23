@@ -18,7 +18,7 @@ only talk S3, so the platform needs no code change: the storage is set by env.
 | Storage | `tv-s3`, S3 on `http://tv-s3:7070` inside the `cyextv` network, and on `127.0.0.1:7070` on the host |
 | Serving | `tv-cdn` (`cyex-tv-tv-cdn-1:80` on the `cyextv` network, `127.0.0.1:8083` on the host), reached through the tunnel hostname `cdn.cyex.tv` |
 | Files | `/srv/cyex-tv/cdn/data/cyex-tv-cdn/...` (`CDN_DATA_DIR`) |
-| Served | `GET` and `HEAD` on `/emotes/*` and `/cosmetics/*` only. Everything else is 404, `/originals/` always |
+| Served | `GET` and `HEAD` on `/emotes/*`, `/cosmetics/*` and `/avatars/*` only. Everything else is 404, `/originals/` always |
 | Config | `cdn/Caddyfile`, every number from `env/cdn.env` |
 
 We start with an empty bucket. Nothing is copied over from R2.
