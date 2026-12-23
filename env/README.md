@@ -20,6 +20,7 @@ repo or a chat.
 | `api.env` | api | the database URL, OAuth clients, the owner, storage, the CDN URL |
 | `events.env` | events | the database URL |
 | `worker.env` | worker | the database URL, storage, the Cloudflare purge token |
+| `media-worker.env` | `tv-media-worker` | optional, offline screens (`docs/offline-screens.md`): the database URL, the R2 bucket, the purge token. The service starts only when this file exists |
 | `s3.env` | `tv-s3` and the bucket init | `ROOT_ACCESS_KEY` and `ROOT_SECRET_KEY`, the same pair as the S3 keys in `api.env` and `worker.env` |
 | `cdn.env` | `tv-cdn` | optional: the CDN's rate limits, timeouts and host name (`cdn.env.example`) |
 | `check.env` | `monitoring/check.sh` | the alert webhook |

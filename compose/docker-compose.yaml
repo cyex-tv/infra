@@ -5,7 +5,7 @@
 #
 # Layout on the host: /srv/cyex-tv/infra (this repo), /srv/cyex-tv/infra/env (the real env files,
 # gitignored) and /srv/cyex-tv/platform (the images build from it).
-#   CYEXTV_ENV_DIR  where db.env, api.env, events.env and worker.env are
+#   CYEXTV_ENV_DIR  where db.env, api.env, events.env, worker.env and media-worker.env are
 #                   (default /srv/cyex-tv/infra/env)
 #   PLATFORM_DIR    the cyex-tv/platform checkout (default ../../platform, which is
 #                   /srv/cyex-tv/platform when this repo is at /srv/cyex-tv/infra)
@@ -111,6 +111,44 @@ services:
     deploy:
       resources:
         limits: { memory: 1g, cpus: "2.0" }
+
+  # Converts the videos and GIFs of offline screens with ffmpeg (docs/offline-screens.md; platform
+  # ADR 0093). Its input is whatever strangers upload, so it gets as little as possible: no root,
+  # nothing writable but a folder in memory, no capabilities.
+  # Profile "media": it starts only with `--profile media`, which scripts/deploy.sh adds once
+  # media-worker.env exists. Without that file nothing here changes.
+  tv-media-worker:
+    <<: *small
+    profiles: ["media"]
+    # No init: it would run as the same user with the secrets in its environment, readable for
+    # other processes. The service takes PID 1 itself and hides its own.
+    init: false
+    build:
+      context: ${PLATFORM_DIR:-../../platform}
+      target: media-worker
+      args: *rust-build
+    image: cyex-tv-media-worker:local
+    env_file:
+      # Not required, so a host without offline screens never trips over the missing file.
+      - path: "${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/media-worker.env"
+        required: false
+    environment:
+      CYEX_TV_MEDIA_TEMP: /work
+      # /metrics on the private network only; monitoring/check.sh reads it.
+      CYEX_TV_METRICS_BIND: 0.0.0.0:9100
+    read_only: true
+    # One upload (100 MB at most) and what is made from it. Counts towards the memory limit.
+    tmpfs: ["/work:size=512m,uid=10001,mode=0700,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 200
+    depends_on:
+      tv-db: { condition: service_healthy }
+      api: { condition: service_started }
+    # One video at a time. A 4K one of 15 seconds needs about 1.7 GB.
+    deploy:
+      resources:
+        limits: { memory: 2560m, cpus: "2.0" }
 
   # The website (Phase 6). It holds no secrets: the browser talks to api.cyex.tv itself.
   web:

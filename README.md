@@ -20,6 +20,7 @@ Status: Phase 9 in progress. See the plan in [cyex-tv/platform](https://github.c
 | `env/` | the env files as examples; the real ones live in `/srv/cyex-tv/infra/env/` on the host (gitignored) |
 | `scripts/` | `install.sh` (first install and updates), `preflight.sh` (env check), `smoke.sh`, `prelaunch.sh` (the launch checklist, on the server) |
 | `docs/deploy.md` | the host layout (`/srv/cyex-tv/infra`, `/srv/cyex-tv/platform`), first deploy, updates, rollback |
+| `docs/offline-screens.md` | setting up offline screens: the R2 bucket, `media.cyex.tv` and the media worker |
 | `docs/tunnel.md` | the new tunnel hostnames (`api.cyex.tv`, `cyex.tv`), cyex.app untouched |
 | `backups/` | the nightly dump with an off-host copy, and the restore test |
 | `docs/monitoring.md`, `docs/incidents.md` | health, logs, alerts to build, the incident process |
