@@ -95,6 +95,27 @@ if [ "$selfhosted" = 1 ]; then
             || bad "$f: CYEX_TV_S3_REGION must be us-east-1 for tv-s3 (it is '$(value $f CYEX_TV_S3_REGION)')"
     done
 fi
+
+# Offline screens (docs/offline-screens.md) are optional: checked once media-worker.env exists or
+# api.env names their bucket. Both files carry the same values.
+media=(CYEX_TV_MEDIA_S3_ENDPOINT CYEX_TV_MEDIA_S3_BUCKET CYEX_TV_MEDIA_S3_ACCESS_KEY_ID
+    CYEX_TV_MEDIA_S3_SECRET_ACCESS_KEY CYEX_TV_MEDIA_URL)
+if [ -e "$DIR/media-worker.env" ] || [ -n "$(value api.env CYEX_TV_MEDIA_S3_BUCKET)" ]; then
+    need media-worker.env CYEX_TV_DATABASE_URL
+    [ "$(value media-worker.env CYEX_TV_DATABASE_URL)" = "$(value worker.env CYEX_TV_DATABASE_URL)" ] \
+        || bad "media-worker.env: CYEX_TV_DATABASE_URL differs from worker.env"
+    for n in "${media[@]}"; do
+        need api.env "$n"
+        need media-worker.env "$n"
+        [ "$(value api.env "$n")" = "$(value media-worker.env "$n")" ] \
+            || bad "api.env and media-worker.env differ in $n"
+    done
+    [[ "$(value api.env CYEX_TV_MEDIA_S3_ENDPOINT)" =~ ^https://[0-9a-f]{32}(\.eu)?\.r2\.cloudflarestorage\.com/?$ ]] \
+        || bad "api.env: CYEX_TV_MEDIA_S3_ENDPOINT isn't https://<32 hex account id>.r2.cloudflarestorage.com"
+    [ -n "$(value media-worker.env CYEX_TV_CLOUDFLARE_PURGE_TOKEN)" ] \
+        && [ -n "$(value media-worker.env CYEX_TV_CLOUDFLARE_ZONE_ID)" ] \
+        || soft "media-worker.env: CYEX_TV_CLOUDFLARE_ZONE_ID and _PURGE_TOKEN (removed screens stay cached)"
+fi
 owners=$(value api.env CYEX_TV_OWNER_IDS)
 [ -z "$owners" ] || [[ "$owners" =~ ^((twitch|kick):[0-9]+|[0-9A-Z]{26})(,((twitch|kick):[0-9]+|[0-9A-Z]{26}))*$ ]] \
     || bad "api.env: CYEX_TV_OWNER_IDS isn't twitch:<id>,kick:<id>"

@@ -13,7 +13,8 @@
 #      slow part, the build, happens while the old ones still serve;
 #   4. checks api, events and web answer, and removes the old, untagged images.
 # A build that fails changes nothing: the running containers stay as they were.
-# With s3.env present the CDN profile is included, so tv-s3 and tv-cdn stay up to date too.
+# With s3.env present the CDN profile is included, so tv-s3 and tv-cdn stay up to date too;
+# with media-worker.env the media profile is (docs/offline-screens.md).
 # Nothing here touches cyex-api's containers, network, env or tunnel rules.
 set -euo pipefail
 
@@ -31,6 +32,7 @@ die() { echo "deploy: $1" >&2; exit 1; }
 args=(-f "$INFRA/compose/docker-compose.yaml")
 [ -f "$ENV_DIR/compose.env" ] && args+=(--env-file "$ENV_DIR/compose.env")
 [ -f "$ENV_DIR/s3.env" ] && args+=(--profile cdn)
+[ -f "$ENV_DIR/media-worker.env" ] && args+=(--profile media)
 compose() { PLATFORM_DIR="$PLATFORM" CYEXTV_ENV_DIR="$ENV_DIR" CYEXTV_BUILD_JOBS="$JOBS" docker compose "${args[@]}" "$@"; }
 
 docker compose version > /dev/null 2>&1 || die "the Docker compose plugin is missing"
