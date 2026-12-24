@@ -69,6 +69,10 @@ else
 fi
 
 find "$DIR" \( -name 'cyextv-*.dump' -o -name 'cyextv-*.dump.age' \) -mtime +"$KEEP_DAYS" -delete
+# The off-host dumps too: the privacy policy says erased data leaves the backups after 14 days.
+if [ -n "$REMOTE" ]; then
+    rclone delete --max-depth 1 --include 'cyextv-*' --min-age "${KEEP_DAYS}d" "$REMOTE"
+fi
 
 # Last, so a problem here never costs the database dump.
 if [ -n "$REMOTE" ] && [ -d "$CDN_DATA" ]; then
