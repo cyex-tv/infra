@@ -163,9 +163,8 @@ either way, because file URLs are built from `CYEX_TV_CDN_URL` and the object ke
 
 ## Backups
 
-The data folder is the only copy of the originals. Add `/srv/cyex-tv/cdn/data` to the nightly
-backup next to the database dump (`docs/restores.md`), for example
-`rclone sync /srv/cyex-tv/cdn/data <remote>:cyex-tv-cdn-backup --checksum`, to an off-site remote.
+The data folder is the only copy of the originals. The nightly `backups/backup.sh` mirrors it to
+`<CYEXTV_BACKUP_REMOTE>/cdn` once that remote is set (`env/backup.env.example`).
 Restore by putting the files back in the same place and running `up -d tv-s3`; objects are plain
 files, so a copy of the folder is a complete copy. Log each restore test in `docs/restores.md`.
 
