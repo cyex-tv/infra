@@ -28,7 +28,7 @@ notify() {
     echo "$(now) $1"
     [ -z "$WEBHOOK" ] && return
     local body
-    body=$(printf '%s' "cyex.tv: $1" | sed 's/\/\\/g; s/"/\\"/g')
+    body=$(printf '%s' "cyex.tv: $1" | sed 's/\\/\\\\/g; s/"/\\"/g')
     curl -fsS -m 10 -H 'Content-Type: application/json' -d "{\"content\":\"$body\"}" "$WEBHOOK" > /dev/null \
         || echo "$(now) the webhook refused the alert" >&2
 }

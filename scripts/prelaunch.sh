@@ -182,8 +182,15 @@ if [ -x "$INFRA/scripts/preflight.sh" ] || [ -r "$INFRA/scripts/preflight.sh" ];
     printf '%s\n' "$out" | grep -E '^(MISSING|optional|FATAL)' | awk '!seen[$0]++' | sed 's/^/      /'
 fi
 if [ -r "$ENV_DIR/api.env" ]; then
-    [ "$(value api.env CYEX_TV_TRUST_CLOUDFLARE)" = true ] && pass "the api takes the visitor's address from Cloudflare (rate limits per visitor)" \
-        || fail "api.env: CYEX_TV_TRUST_CLOUDFLARE isn't true, so rate limits count every visitor as Cloudflare"
+    # The compose file sets this one, not api.env: ask the running container.
+    api_id=$(docker ps -q --filter label=com.docker.compose.project=cyex-tv --filter label=com.docker.compose.service=api 2> /dev/null | head -n 1)
+    if [ -z "$api_id" ]; then
+        skip "where the api takes the visitor's address from (it isn't running)"
+    elif docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$api_id" 2> /dev/null | grep -qx 'CYEX_TV_TRUST_CLOUDFLARE=true'; then
+        pass "the api takes the visitor's address from Cloudflare (rate limits per visitor)"
+    else
+        fail "the api runs without CYEX_TV_TRUST_CLOUDFLARE=true, so rate limits count every visitor as Cloudflare"
+    fi
     [ -n "$(value api.env CYEX_TV_OWNER_IDS)" ] && pass "the owner is set" || fail "api.env: CYEX_TV_OWNER_IDS is empty"
     polar_env=$(value api.env CYEX_TV_POLAR_ENV)
     if [ -z "$(value api.env CYEX_TV_POLAR_ACCESS_TOKEN)" ] || [ -z "$(value api.env CYEX_TV_POLAR_WEBHOOK_SECRET)" ]; then
@@ -214,7 +221,8 @@ remote=$(value backup.env CYEXTV_BACKUP_REMOTE || true)
 if [ -z "$remote" ]; then
     fail "CYEXTV_BACKUP_REMOTE isn't set: the dumps stay on this server only"
 elif has rclone; then
-    if [ -n "$(rclone lsf --max-age 26h "$remote" 2> /dev/null | head -n 1)" ]; then
+    # In a subshell: backup.env may carry the remote's own rclone settings.
+    if [ -n "$(set -a; [ -r "$ENV_DIR/backup.env" ] && . "$ENV_DIR/backup.env"; rclone lsf --files-only --include 'cyextv-*' --max-age 26h "$remote" 2> /dev/null | head -n 1)" ]; then
         pass "the off-host copy has a dump from the last 26 hours"
     else
         fail "the off-host copy has no dump from the last 26 hours (or rclone can't reach it)"
@@ -225,7 +233,7 @@ fi
 [ -n "$(value backup.env CYEXTV_BACKUP_AGE_RECIPIENT || true)" ] && pass "dumps are encrypted before upload" \
     || warn "CYEXTV_BACKUP_AGE_RECIPIENT isn't set: dumps are uploaded unencrypted"
 if [ -d "$CDN_DATA" ]; then
-    scheduled "$CDN_DATA" || scheduled "cdn/data" \
+    { [ -n "$remote" ] && scheduled "backups/backup.sh"; } || scheduled "$CDN_DATA" || scheduled "cdn/data" \
         && pass "the CDN data folder (the only copy of the originals) is copied off the host on a schedule" \
         || fail "nothing copies $CDN_DATA off the host: it's the only copy of every uploaded original (docs/self-hosted-cdn.md, Backups)"
 else

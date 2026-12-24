@@ -8,6 +8,10 @@
 # `r2-backups:cyex-tv-backups`, a separate bucket with its own token, not the CDN bucket).
 # Without it the dump stays on the host only, and the script says so.
 #
+# The CDN data folder (every uploaded original, ADR 0003's self-hosted storage) goes to `<remote>/cdn`
+# in the same run. It mirrors the folder, so a file removed here is removed there too; a run that
+# would remove more than 500 files stops instead. Skipped where there is no such folder (R2).
+#
 # Encryption: set CYEXTV_BACKUP_AGE_RECIPIENT to an `age` public key (age1...) and only the
 # encrypted `.dump.age` is uploaded. The private key stays off the host (see backups/restore-test.sh).
 # Without it the plain dump is uploaded as before, and the script warns loudly.
@@ -28,6 +32,7 @@ DIR="${CYEXTV_BACKUP_DIR:-/var/backups/cyextv}"
 KEEP_DAYS="${CYEXTV_BACKUP_KEEP_DAYS:-14}"
 REMOTE="${CYEXTV_BACKUP_REMOTE:-}"
 AGE_RECIPIENT="${CYEXTV_BACKUP_AGE_RECIPIENT:-}"
+CDN_DATA="${CYEXTV_CDN_DATA:-/srv/cyex-tv/cdn/data}"
 STAMP="$(date -u +%Y-%m-%dT%H%M%SZ)"
 FILE="$DIR/cyextv-$STAMP.dump"
 
@@ -64,3 +69,9 @@ else
 fi
 
 find "$DIR" \( -name 'cyextv-*.dump' -o -name 'cyextv-*.dump.age' \) -mtime +"$KEEP_DAYS" -delete
+
+# Last, so a problem here never costs the database dump.
+if [ -n "$REMOTE" ] && [ -d "$CDN_DATA" ]; then
+    rclone sync --max-delete 500 "$CDN_DATA" "$REMOTE/cdn"
+    echo "$(date -u +%FT%TZ) copied $CDN_DATA to $REMOTE/cdn"
+fi

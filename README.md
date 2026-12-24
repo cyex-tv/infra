@@ -18,7 +18,7 @@ Status: Phase 9 in progress. See the plan in [cyex-tv/platform](https://github.c
 |---|---|
 | `compose/docker-compose.yaml` | `tv-db`, api, events and worker on their own network, ports on 127.0.0.1, resource limits |
 | `env/` | the env files as examples; the real ones live in `/srv/cyex-tv/infra/env/` on the host (gitignored) |
-| `scripts/` | `install.sh` (first install and updates), `preflight.sh` (env check), `smoke.sh`, `prelaunch.sh` (the launch checklist, on the server) |
+| `scripts/` | `install.sh` (first install and updates), `preflight.sh` (env check), `smoke.sh`, `prelaunch.sh` (the launch checklist, on the server), `finish-setup.sh` (puts right what the checklist finds: storage settings, file rights, alerts, backups, cron) |
 | `docs/deploy.md` | the host layout (`/srv/cyex-tv/infra`, `/srv/cyex-tv/platform`), first deploy, updates, rollback |
 | `docs/offline-screens.md` | setting up offline screens: the R2 bucket, `media.cyex.tv` and the media worker |
 | `docs/tunnel.md` | the new tunnel hostnames (`api.cyex.tv`, `cyex.tv`), cyex.app untouched |
