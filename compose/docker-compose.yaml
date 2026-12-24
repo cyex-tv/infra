@@ -141,14 +141,13 @@ services:
     tmpfs: ["/work:size=512m,uid=10001,mode=0700,noexec,nosuid,nodev"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    pids_limit: 200
     depends_on:
       tv-db: { condition: service_healthy }
       api: { condition: service_started }
     # One video at a time. A 4K one of 15 seconds needs about 1.7 GB.
     deploy:
       resources:
-        limits: { memory: 2560m, cpus: "2.0" }
+        limits: { memory: 2560m, cpus: "2.0", pids: 200 }
 
   # The website (Phase 6). It holds no secrets: the browser talks to api.cyex.tv itself.
   web:
