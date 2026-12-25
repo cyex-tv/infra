@@ -9,3 +9,4 @@ stack read are in `/srv/cyex-tv/infra/env` (`CYEXTV_ENV_DIR`), see `env/README.m
 
 | Date | Dump | Accounts | Emotes | Sets | Migration | Result |
 |---|---|---|---|---|---|---|
+| 2026/12/25 | cyextv-2026-12-25T105956Z.dump | 35 | 1220 | 75 | 20270306000101 | pass |
