@@ -65,6 +65,11 @@ services:
       CYEX_TV_TRUST_CLOUDFLARE: "true"
       # /metrics on the private network only: no port is published for it.
       CYEX_TV_METRICS_BIND: 0.0.0.0:9100
+    # Runs without root and writes no files, so it gets no more than that.
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       tv-db: { condition: service_healthy }
@@ -85,6 +90,11 @@ services:
       CYEX_TV_TRUST_CLOUDFLARE: "true"
       # /metrics on the private network only: no port is published for it.
       CYEX_TV_METRICS_BIND: 0.0.0.0:9100
+    # As for the api.
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:8081:8081"]
     depends_on:
       tv-db: { condition: service_healthy }
@@ -104,6 +114,11 @@ services:
     environment:
       # /metrics on the private network only; monitoring/check.sh reads it.
       CYEX_TV_METRICS_BIND: 0.0.0.0:9100
+    # As for the api.
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     depends_on:
       tv-db: { condition: service_healthy }
       api: { condition: service_started }
@@ -166,6 +181,9 @@ services:
       PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.cyex.tv}
       # Pages rendered on the server ask the API here, for the visitor who opened them.
       API_INTERNAL_URL: http://api:8080
+    # Not read_only: it keeps the share pictures it made in /app/.card-cache.
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:8082:3000"]
     deploy:
       resources:
