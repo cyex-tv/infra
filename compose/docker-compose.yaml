@@ -164,6 +164,8 @@ services:
     environment:
       ORIGIN: https://cyex.tv
       PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.cyex.tv}
+      # Pages rendered on the server ask the API here, for the visitor who opened them.
+      API_INTERNAL_URL: http://api:8080
     ports: ["127.0.0.1:8082:3000"]
     deploy:
       resources:
