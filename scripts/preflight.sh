@@ -116,6 +116,23 @@ if [ -e "$DIR/media-worker.env" ] || [ -n "$(value api.env CYEX_TV_MEDIA_S3_BUCK
         && [ -n "$(value media-worker.env CYEX_TV_CLOUDFLARE_ZONE_ID)" ] \
         || soft "media-worker.env: CYEX_TV_CLOUDFLARE_ZONE_ID and _PURGE_TOKEN (removed screens stay cached)"
 fi
+# Who takes new payments: polar (also when empty) or stripe. Selling through Stripe needs its key
+# and webhook secret; the api doesn't start without them.
+provider=$(value api.env CYEX_TV_PAYMENT_PROVIDER)
+case "${provider:-polar}" in
+    stripe)
+        need api.env CYEX_TV_STRIPE_SECRET_KEY
+        need api.env CYEX_TV_STRIPE_WEBHOOK_SECRET
+        for n in MONTHLY YEARLY GIFT_MONTH GIFT_YEAR; do
+            [ -n "$(value api.env "CYEX_TV_STRIPE_${n}_PRICE_ID")" ] \
+                || soft "api.env: CYEX_TV_STRIPE_${n}_PRICE_ID (that subscription or gift can't be bought)"
+        done
+        [ -n "$(value worker.env CYEX_TV_STRIPE_SECRET_KEY)" ] \
+            || soft "worker.env: CYEX_TV_STRIPE_SECRET_KEY (the worker can't end Stripe subscriptions)"
+        ;;
+    polar) ;;
+    *) bad "api.env: CYEX_TV_PAYMENT_PROVIDER must be polar or stripe" ;;
+esac
 owners=$(value api.env CYEX_TV_OWNER_IDS)
 [ -z "$owners" ] || [[ "$owners" =~ ^((twitch|kick):[0-9]+|[0-9A-Z]{26})(,((twitch|kick):[0-9]+|[0-9A-Z]{26}))*$ ]] \
     || bad "api.env: CYEX_TV_OWNER_IDS isn't twitch:<id>,kick:<id>"

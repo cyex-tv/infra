@@ -192,16 +192,51 @@ if [ -r "$ENV_DIR/api.env" ]; then
         fail "the api runs without CYEX_TV_TRUST_CLOUDFLARE=true, so rate limits count every visitor as Cloudflare"
     fi
     [ -n "$(value api.env CYEX_TV_OWNER_IDS)" ] && pass "the owner is set" || fail "api.env: CYEX_TV_OWNER_IDS is empty"
+    provider=$(value api.env CYEX_TV_PAYMENT_PROVIDER)
+    provider=${provider:-polar}
+    if [ "$provider" = stripe ]; then
+        api_key=$(value api.env CYEX_TV_STRIPE_SECRET_KEY)
+        worker_key=$(value worker.env CYEX_TV_STRIPE_SECRET_KEY)
+        if [ -z "$api_key" ] || [ -z "$(value api.env CYEX_TV_STRIPE_WEBHOOK_SECRET)" ]; then
+            fail "api.env: the Stripe key or webhook secret is empty (the shop can't take payments)"
+        elif [[ "$api_key" == *_test_* ]]; then
+            fail "api.env: CYEX_TV_STRIPE_SECRET_KEY is a test key (payments go to the sandbox)"
+        else
+            pass "Stripe is set up with a live key"
+        fi
+        if [ ! -r "$ENV_DIR/worker.env" ]; then
+            skip "worker.env (it isn't readable)"
+        elif [ -z "$worker_key" ]; then
+            fail "worker.env: CYEX_TV_STRIPE_SECRET_KEY is empty (the worker can't end Stripe subscriptions)"
+        elif [[ "$worker_key" == *_test_* ]]; then
+            fail "worker.env: CYEX_TV_STRIPE_SECRET_KEY is a test key"
+        else
+            pass "the worker has a live Stripe key"
+        fi
+        prices_missing=
+        for n in MONTHLY YEARLY GIFT_MONTH GIFT_YEAR; do
+            [ -n "$(value api.env "CYEX_TV_STRIPE_${n}_PRICE_ID")" ] || prices_missing="$prices_missing CYEX_TV_STRIPE_${n}_PRICE_ID"
+        done
+        [ -z "$prices_missing" ] && pass "the four subscription and gift prices are set" \
+            || fail "api.env: empty:$prices_missing"
+    elif [ "$provider" != polar ]; then
+        fail "api.env: CYEX_TV_PAYMENT_PROVIDER must be polar or stripe"
+    fi
+    # While Stripe sells, Polar still renews older subscriptions: a gap there is something to look at.
+    polar_gap=fail
+    [ "$provider" = stripe ] && polar_gap=warn
     polar_env=$(value api.env CYEX_TV_POLAR_ENV)
     if [ -z "$(value api.env CYEX_TV_POLAR_ACCESS_TOKEN)" ] || [ -z "$(value api.env CYEX_TV_POLAR_WEBHOOK_SECRET)" ]; then
-        fail "api.env: the Polar token or webhook secret is empty (the shop can't take payments)"
+        "$polar_gap" "api.env: the Polar token or webhook secret is empty (Polar payments and renewals don't arrive)"
     elif [ -n "$polar_env" ] && [ "$polar_env" != production ]; then
-        fail "api.env: CYEX_TV_POLAR_ENV is not production (payments go to the sandbox)"
+        "$polar_gap" "api.env: CYEX_TV_POLAR_ENV is not production (payments go to the sandbox)"
     else
         pass "Polar is set up for production"
     fi
-    [ -n "$(value api.env CYEX_TV_POLAR_SUBSCRIPTION_PRODUCT_ID)" ] && pass "the subscription product is set" \
-        || warn "api.env: CYEX_TV_POLAR_SUBSCRIPTION_PRODUCT_ID is empty (no subscriptions)"
+    if [ "$provider" = polar ]; then
+        [ -n "$(value api.env CYEX_TV_POLAR_SUBSCRIPTION_PRODUCT_ID)" ] && pass "the subscription product is set" \
+            || warn "api.env: CYEX_TV_POLAR_SUBSCRIPTION_PRODUCT_ID is empty (no subscriptions)"
+    fi
 else
     skip "api.env ($ENV_DIR/api.env isn't readable; run as a user in the docker group)"
 fi
@@ -285,7 +320,7 @@ fi
 section "For a person (this script can't do them)"
 cat << 'EOF'
 TODO  sign in with a fresh real Twitch and a fresh real Kick account, link both, upload an emote, add it to a set, see it in chat
-TODO  buy one single item, gift one, check out a cart, then refund one, all with real Polar
+TODO  buy one single item, gift one, check out a cart, then refund one, all with real Stripe
 TODO  from another machine: the curl lines in owner-steps "Hardening 1d" all fail (the origin answers nothing directly)
 TODO  the review queue, reports and takedown contact are watched during launch
 EOF
