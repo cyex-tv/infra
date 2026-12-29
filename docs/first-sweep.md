@@ -51,7 +51,7 @@ in `deploy-kit/extension/firefox`). Then the extension's own checklist,
 `cyex-tv/extension` `docs/test-checklist.md`, on three Twitch and two Kick channels.
 
 ## 7. Failure cases
-1. Stop the worker for a minute (`docker compose -f compose/docker-compose.yaml stop worker`),
+1. Stop the worker for a minute (`scripts/compose.sh stop worker`),
    upload, start it again: the upload finishes on its own.
 2. Within 10 minutes of stopping events (`stop events`), the alert webhook posts; it posts
    "resolved" after `start events`.

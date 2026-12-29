@@ -11,7 +11,7 @@ listed at its end.
 - [ ] Production is up: `https://api.cyex.tv/health` and `/health/ready` answer `ok`.
 - [ ] Sign-in works with a real Twitch account and a real Kick account, and linking both.
 - [ ] An upload is transcoded and its files load from `https://cdn.cyex.tv/emotes/<hash>/2x.webp`.
-- [ ] `originals/` is not public on the CDN (`curl -I https://cdn.cyex.tv/originals/x` is 404; `docs/self-hosted-cdn.md`).
+- [ ] `originals/` is not public on the CDN: `scripts/smoke.sh` asks for the original of a listed emote, which exists (`docs/self-hosted-cdn.md`).
 - [ ] A set change reaches a connected client in under a second.
 - [ ] Rate limits are on, and the client IP comes from Cloudflare (`CYEX_TV_TRUST_CLOUDFLARE=true`).
 - [ ] The owner (`CYEX_TV_OWNER_IDS`) is set, and moderators have their roles.
@@ -22,10 +22,11 @@ listed at its end.
       email; no platform tokens kept), why, for how long, and who to ask.
 - [ ] Contact page, and the takedown contact from `platform/docs/takedown.md` works.
 - [ ] Kick's Developer Terms read; Twitch's Developer Agreement checked against what cyex.tv does.
-- [ ] The CDN purge token is set if `cdn.cyex.tv` is behind Cloudflare; empty for the self-hosted CDN.
+- [ ] The Cloudflare purge token is set in `worker.env`, `api.env` and, with offline screens, `media-worker.env`. The self-hosted CDN is behind Cloudflare too: without the token a removed picture can stay in its cache for up to a year.
 
 ## Operations
-- [ ] The nightly backup runs, and its off-host copy exists.
+- [ ] The nightly backup runs and is complete: the dump and the pictures are off the host, encrypted.
+- [ ] The two backup keys are in the password manager, and the dumps have their lock in Cloudflare (`docs/backups.md`).
 - [ ] A restore was tested (`backups/restore-test.sh`), with the date in `docs/restores.md`.
 - [ ] Alerts: the events service down, the worker queue growing, R2 errors.
 - [ ] Resource limits per container, if cyex-api shares the host.

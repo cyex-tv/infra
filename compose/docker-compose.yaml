@@ -1,7 +1,7 @@
-# cyex.tv in production (PLAN.md Phase 9). Its own project, network and volumes: nothing here
+# cyex.tv in production (PLAN.md Phase 9). Its own project, networks and volumes: nothing here
 # touches cyex-api's containers, network or config.
 #
-#   docker compose -f compose/docker-compose.yaml up -d --build
+#   scripts/compose.sh up -d      (docker compose with this server's env files and parts)
 #
 # Layout on the host: /srv/cyex-tv/infra (this repo), /srv/cyex-tv/infra/env (the real env files,
 # gitignored) and /srv/cyex-tv/platform (the images build from it).
@@ -14,7 +14,8 @@
 #                   https://cdn.cyex.tv (the API's CYEX_TV_CDN_URL; default empty)
 #                   Both are baked into the website's Content-Security-Policy at build time,
 #                   so the web image is rebuilt (--build) after changing them.
-# Both can be set in the shell or in a file passed with --env-file. scripts/install.sh sets them.
+#   CDN_DATA_DIR    the folder of the pictures (default /srv/cyex-tv/cdn/data)
+# They go into compose.env, next to the other env files; scripts/compose.sh passes it on.
 # Ports bind to 127.0.0.1 only; the Cloudflare tunnel reaches them (docs/tunnel.md). Secrets come
 # from the env files, never from this repo (env/*.example).
 name: cyex-tv
@@ -22,7 +23,6 @@ name: cyex-tv
 x-limits: &small
   restart: unless-stopped
   init: true
-  networks: [cyextv]
   logging:
     driver: json-file
     options: { max-size: "20m", max-file: "5" }
@@ -33,9 +33,19 @@ services:
     image: postgres:17-alpine
     # A fixed name, so backups/backup.sh finds it.
     container_name: cyextv-db
+    networks: [db]
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/db.env"]
     volumes:
       - tv-db:/var/lib/postgresql/data
+    # The image's own postgres user, whose files these are, from the start and not after a start as
+    # root. Besides its data it only writes its socket's folder.
+    user: "70:70"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=64m,noexec,nosuid,nodev"
+      - "/var/run/postgresql:size=1m,uid=70,gid=70,mode=3775,noexec,nosuid,nodev"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
@@ -49,6 +59,9 @@ services:
 
   api:
     <<: *small
+    # No init: Docker's would run as the same user with all the secrets in its environment, readable for the
+    # processes this service starts to open uploaded files. It is PID 1 itself and hides its own.
+    init: false
     build:
       context: ${PLATFORM_DIR:-../../platform}
       target: api
@@ -57,6 +70,7 @@ services:
         BUILD_JOBS: ${CYEXTV_BUILD_JOBS:-}
         CYEX_TV_BUILD_SHA: ${CYEX_TV_BUILD_SHA:-}
     image: cyex-tv-api:local
+    networks: [cyextv, db, storage]
     # The API lets open requests finish for up to 20 s on shutdown; Docker's default 10 s would cut that short.
     stop_grace_period: 30s
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/api.env"]
@@ -75,7 +89,7 @@ services:
       tv-db: { condition: service_healthy }
     deploy:
       resources:
-        limits: { memory: 512m, cpus: "1.0" }
+        limits: { memory: 512m, cpus: "1.0", pids: 200 }
 
   events:
     <<: *small
@@ -84,6 +98,7 @@ services:
       target: events
       args: *rust-build
     image: cyex-tv-events:local
+    networks: [cyextv, db]
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/events.env"]
     environment:
       CYEX_TV_BIND: 0.0.0.0:8081
@@ -105,11 +120,14 @@ services:
 
   worker:
     <<: *small
+    # No init, as for the api.
+    init: false
     build:
       context: ${PLATFORM_DIR:-../../platform}
       target: worker
       args: *rust-build
     image: cyex-tv-worker:local
+    networks: [db, storage]
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/worker.env"]
     environment:
       # /metrics on the private network only; monitoring/check.sh reads it.
@@ -125,7 +143,7 @@ services:
     # Transcoding is the heavy part; it gets the most room and a hard cap.
     deploy:
       resources:
-        limits: { memory: 1g, cpus: "2.0" }
+        limits: { memory: 1g, cpus: "2.0", pids: 200 }
 
   # Converts the videos and GIFs of offline screens with ffmpeg (docs/offline-screens.md; platform
   # ADR 0093). Its input is whatever strangers upload, so it gets as little as possible: no root,
@@ -135,14 +153,14 @@ services:
   tv-media-worker:
     <<: *small
     profiles: ["media"]
-    # No init: it would run as the same user with the secrets in its environment, readable for
-    # other processes. The service takes PID 1 itself and hides its own.
+    # No init, as for the api.
     init: false
     build:
       context: ${PLATFORM_DIR:-../../platform}
       target: media-worker
       args: *rust-build
     image: cyex-tv-media-worker:local
+    networks: [db]
     env_file:
       # Not required, so a host without offline screens never trips over the missing file.
       - path: "${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/media-worker.env"
@@ -176,6 +194,7 @@ services:
         PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.cyex.tv}
         PUBLIC_CDN_URL: ${PUBLIC_CDN_URL:-}
     image: cyex-tv-web:local
+    networks: [cyextv]
     environment:
       ORIGIN: https://cyex.tv
       PUBLIC_API_URL: ${PUBLIC_API_URL:-https://api.cyex.tv}
@@ -192,31 +211,45 @@ services:
         limits: { memory: 384m, cpus: "1.0" }
 
   # The self-hosted CDN (docs/self-hosted-cdn.md). tv-s3 is the S3 gateway the api and worker
-  # write to (http://tv-s3:7070 on the cyextv network); tv-cdn serves the same folder, read-only,
-  # as https://cdn.cyex.tv. Objects are plain files under ${CDN_DATA_DIR}/<bucket>/.
+  # write to (http://tv-s3:7070 on the storage network); tv-cdn serves the public folders of it,
+  # read-only, as https://cdn.cyex.tv. Objects are plain files under ${CDN_DATA_DIR}/<bucket>/.
   # Profile "cdn": these start only with `--profile cdn`, so a plain `up` on a host that still
   # serves from R2 needs no s3.env.
   tv-s3:
     <<: *small
     profiles: ["cdn"]
     image: versity/versitygw:v1.10.0
+    networks: [storage]
     environment:
       VGW_BACKEND: posix
       VGW_BACKEND_ARG: /data
     env_file: ["${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/s3.env"]
     volumes:
       - ${CDN_DATA_DIR:-/srv/cyex-tv/cdn/data}:/data
+    # As for the api, but root: the folder on the host may belong to anyone, and DAC_OVERRIDE is what
+    # lets root write there all the same.
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
     ports: ["127.0.0.1:7070:7070"]
     deploy:
       resources:
         limits: { memory: 512m, cpus: "1.0" }
 
-  # Makes the bucket on first start and exits. Safe to run again: it only creates what is missing.
+  # Makes the bucket and its public folders and exits. Safe to run again. tv-s3 removes a folder with
+  # its last object, unless the folder was put there as an object itself; tv-cdn mounts these three,
+  # and would go on looking at the removed one.
   tv-s3-init:
     profiles: ["cdn"]
     image: amazon/aws-cli:2.22.35
     restart: "no"
-    networks: [cyextv]
+    networks: [storage]
+    read_only: true
+    tmpfs: ["/tmp:size=64m,nosuid,nodev"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     env_file:
       - ${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/s3.env
       - path: ${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/cdn.env
@@ -235,19 +268,24 @@ services:
           [ "$$i" -lt 30 ] || { echo "tv-s3 didn't answer"; exit 1; }
           sleep 2
         done
+        for folder in emotes cosmetics avatars; do
+          aws --endpoint-url http://tv-s3:7070 s3api put-object --bucket "$$bucket" --key "$$folder/" > /dev/null \
+            || echo "$$folder/ isn't kept: when its last file goes, restart tv-cdn"
+        done
         echo "bucket $$bucket is ready"
     depends_on:
       tv-s3: { condition: service_started }
 
-  # Caddy: TLS for cdn.cyex.tv, per-IP rate limits, only /emotes/ and /cosmetics/ (cdn/Caddyfile).
-  # No public ports: it sits behind the Cloudflare tunnel, which does TLS. The data folder is
-  # read-only here.
+  # Caddy: per-IP rate limits for cdn.cyex.tv, and only the files of the three public folders
+  # (cdn/Caddyfile). No public ports: it sits behind the Cloudflare tunnel, which does TLS. It gets
+  # those folders and no others, read-only: the originals next to them are private.
   tv-cdn:
     <<: *small
     profiles: ["cdn"]
     build:
       context: ../cdn
     image: cyex-tv-cdn:local
+    networks: [cyextv]
     env_file:
       - path: ${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}/cdn.env
         required: false
@@ -255,8 +293,17 @@ services:
     # the cyextv network. The host port is for checks on the server only.
     ports: ["127.0.0.1:8083:80"]
     volumes:
-      - ${CDN_DATA_DIR:-/srv/cyex-tv/cdn/data}:/srv/cdn:ro
+      - ${CDN_DATA_DIR:-/srv/cyex-tv/cdn/data}/${CDN_BUCKET:-cyex-tv-cdn}/emotes:/srv/cdn/${CDN_BUCKET:-cyex-tv-cdn}/emotes:ro
+      - ${CDN_DATA_DIR:-/srv/cyex-tv/cdn/data}/${CDN_BUCKET:-cyex-tv-cdn}/cosmetics:/srv/cdn/${CDN_BUCKET:-cyex-tv-cdn}/cosmetics:ro
+      - ${CDN_DATA_DIR:-/srv/cyex-tv/cdn/data}/${CDN_BUCKET:-cyex-tv-cdn}/avatars:/srv/cdn/${CDN_BUCKET:-cyex-tv-cdn}/avatars:ro
       - tv-cdn-config:/config
+    # As for the api, with port 80 on top. /data is where Caddy would keep certificates; it makes none
+    # here and only leaves an ID in it.
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev", "/data:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
       interval: 30s
@@ -268,9 +315,17 @@ services:
       resources:
         limits: { memory: 512m, cpus: "1.0" }
 
+# A service reaches only what shares a network with it.
 networks:
+  # What visitors reach through the tunnel. cloudflared joins this one, and only this one.
   cyextv:
     name: cyextv
+  # tv-db and the services that use it.
+  db:
+    name: cyextv-database
+  # tv-s3, and the api and worker that write to it.
+  storage:
+    name: cyextv-storage
 
 volumes:
   tv-db:

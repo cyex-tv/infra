@@ -8,7 +8,7 @@
 # it copies the files in first. It:
 #   1. checks the tools (docker with compose, git, curl);
 #   2. clones or updates cyex-tv/platform next to this repo (/srv/cyex-tv/platform);
-#   3. sets the env dir to root:docker 750 and the files to 640, checks that no env file is
+#   3. sets the env dir to root:docker 770 and the files to 640, checks that no env file is
 #      tracked by git or world-readable, and runs the preflight;
 #   4. builds and starts the stack, and waits until api, events and web answer;
 #   5. installs the nightly backup and the 5-minute check in the invoking user's crontab.
@@ -59,7 +59,8 @@ else
     echo "using the files already in $ENV_DIR"
 fi
 chown root:docker "$ENV_DIR"
-chmod 750 "$ENV_DIR"
+# The group writes here because `git pull` replaces the examples (env/README.md).
+chmod 770 "$ENV_DIR"
 for f in "$ENV_DIR"/*.env; do
     [ -e "$f" ] || continue
     chown root:docker "$f"
@@ -75,11 +76,12 @@ done
 "$INFRA/scripts/preflight.sh" "$ENV_DIR" || die "the preflight failed; fix the env files and run this again"
 
 step "Build and start (the first build takes a while)"
-cd "$INFRA"
-profiles=()
-[ -f "$ENV_DIR/media-worker.env" ] && profiles+=(--profile media)
-PLATFORM_DIR="$PLATFORM" CYEXTV_ENV_DIR="$ENV_DIR" \
-    docker compose -f compose/docker-compose.yaml "${profiles[@]}" up -d --build
+export PLATFORM_DIR="$PLATFORM"
+"$INFRA/scripts/compose.sh" build --pull
+# Where the services have a database role of their own, it has to be there before they start.
+"$INFRA/scripts/compose.sh" up -d --no-build tv-db
+"$INFRA/db/app-role.sh" || die "the services' database role isn't ready (docs/database-role.md)"
+"$INFRA/scripts/compose.sh" up -d --no-build
 
 step "Waiting for the services"
 wait_for() {
@@ -88,7 +90,7 @@ wait_for() {
         curl -fs -m 3 "$url" > /dev/null && { echo "$name answers"; return 0; }
         sleep 2
     done
-    echo "$name doesn't answer at $url; logs: docker compose -f compose/docker-compose.yaml logs $name" >&2
+    echo "$name doesn't answer at $url; logs: scripts/compose.sh logs --tail 50 $name" >&2
     return 1
 }
 ok=1

@@ -1,6 +1,7 @@
-# cdn.cyex.tv: serves /emotes/*, /cosmetics/* and /avatars/* from the bucket folder, read-only, and nothing
-# else. Every number below can be changed from env/cdn.env (docs/self-hosted-cdn.md); the value
-# after the colon is the default. Comment a variable out to get its default; don't set it empty.
+# cdn.cyex.tv: serves the files under /emotes/, /cosmetics/ and /avatars/ from the bucket folder,
+# read-only, each under one address, and nothing else. Every number below can be changed from
+# env/cdn.env (docs/self-hosted-cdn.md); the value after the colon is the default. Comment a
+# variable out to get its default; don't set it empty.
 {
 	# Behind the Cloudflare tunnel: Cloudflare does TLS, cloudflared on the host speaks plain HTTP
 	# to 127.0.0.1:8083 (the only place this listens).
@@ -61,8 +62,10 @@ http://{$CDN_HOST:cdn.cyex.tv}, :80 {
 		header @badmethod Allow "GET, HEAD"
 		respond @badmethod "method not allowed" 405
 
-		# Only these three folders. /originals/ and anything new stays closed until listed here.
-		@public path /emotes/* /cosmetics/* /avatars/*
+		# Only files in these folders: the sha256 of the original, a plain file name, no query, spelled
+		# exactly so. Cloudflare keeps a copy for each address, and only this one is cleared when a
+		# picture is removed. /originals/ and anything new stays closed until listed here.
+		@public vars_regexp {http.request.orig_uri} ^/(emotes|avatars|cosmetics/(badges|paints|fonts))/[0-9a-f]{64}/[0-9A-Za-z_]+\.[0-9a-z]+$
 		header @public {
 			Cache-Control "public, max-age=31536000, immutable"
 			Access-Control-Allow-Origin "*"
@@ -73,11 +76,16 @@ http://{$CDN_HOST:cdn.cyex.tv}, :80 {
 			index off
 		}
 
+		header {
+			Cache-Control "no-store"
+			Access-Control-Allow-Origin "*"
+			X-Content-Type-Options "nosniff"
+		}
 		respond "404 not found" 404
 	}
 
-	# Every error, cheaply. The long cache header above is replaced here, so a missing file
-	# is never cached for a year (a hash that isn't there yet may exist in a minute).
+	# Every error, cheaply. The long cache header above is replaced here, so a missing file (under
+	# its own address) is never cached for a year: a hash that isn't there yet may exist in a minute.
 	handle_errors {
 		@notfound expression {http.error.status_code} == 404
 		@other expression {http.error.status_code} != 404

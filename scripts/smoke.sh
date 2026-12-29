@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The public smoke test after a deploy. Runs from any machine with bash and curl:
 #   scripts/smoke.sh
-# Every line is PASS or FAIL with what was expected. Exit 1 if anything failed.
+# Every line is PASS or FAIL with what was expected, or SKIP. Exit 1 if anything failed.
 set -uo pipefail
 API="${API:-https://api.cyex.tv}"
 SITE="${SITE:-https://cyex.tv}"
@@ -10,6 +10,7 @@ failed=0
 
 pass() { echo "PASS  $1"; }
 fail() { echo "FAIL  $1"; failed=1; }
+skip() { echo "SKIP  $1"; }
 code() { curl -s -o /dev/null -m 15 -w '%{http_code}' "$@"; }
 
 # Health
@@ -55,8 +56,27 @@ ws=$(curl -s -o /dev/null -m 5 -w '%{http_code}' --http1.1 "$API/v1/events" \
 # The CDN
 [ "$(code "$CDN/emotes/smoke-test/2x.webp")" = 404 ] && pass "CDN /emotes answers" \
     || fail "CDN /emotes (want 404 for a missing file)"
-[ "$(code "$CDN/originals/smoke-test")" = 404 ] && pass "CDN /originals is closed" \
-    || fail "CDN /originals (want 404: only /emotes, /cosmetics and /avatars are served)"
+# With a listed emote, so that its picture and its original both exist: a made-up name says 404 anywhere.
+sha=$(curl -s -m 15 -H 'Content-Type: application/json' \
+    -d '{"query":"{ searchEmotes(query: \"\", page: 1, perPage: 1) { items { host } } }"}' "$API/v1/gql" \
+    | sed -nE 's#.*/emotes/([0-9a-f]{64}).*#\1#p')
+if [ -z "$sha" ]; then
+    skip "CDN pictures and originals (no emote is listed yet)"
+else
+    [ "$(code "$CDN/emotes/$sha/1x.webp")" = 200 ] && pass "CDN serves a listed emote" \
+        || fail "CDN $CDN/emotes/$sha/1x.webp (want 200)"
+    # 404 from tv-cdn, 400 from the resize Worker in front of it.
+    second=$(code "$CDN/emotes/$sha/1x.webp?smoke=1")
+    case "$second" in
+        400 | 404) pass "CDN serves a picture under one address only" ;;
+        *) fail "CDN answered $second for a picture with a query (want 404 or 400: a removed picture would stay there)" ;;
+    esac
+    original=$(code "$CDN/originals/$sha")
+    case "$original" in
+        403 | 404) pass "CDN /originals is closed" ;;
+        *) fail "CDN /originals answered $original for an original that exists (want 404: only /emotes, /cosmetics and /avatars are served)" ;;
+    esac
+fi
 cors=$(curl -s -o /dev/null -D - -m 15 -H 'Origin: https://www.twitch.tv' "$CDN/emotes/smoke-test/2x.webp" \
     | tr -d '\r' | grep -i '^access-control-allow-origin:' | cut -d' ' -f2)
 [ "$cors" = '*' ] && pass "CDN CORS" || fail "CDN CORS (want *, got: ${cors:-none})"

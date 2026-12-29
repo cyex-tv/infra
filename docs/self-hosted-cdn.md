@@ -10,15 +10,15 @@ only talk S3, so the platform needs no code change: the storage is set by env.
 - Cloudflare does TLS, caches the files at its edge (so most requests never reach the host) and
   absorbs floods.
 - Caddy still limits each visitor by their real address (Cloudflare's `CF-Connecting-IP`), and serves
-  only `/emotes/` and `/cosmetics/`.
+  only the files under `/emotes/`, `/cosmetics/` and `/avatars/`.
 - Because Cloudflare caches, takedowns must purge its cache: the worker needs the purge token.
 
 | | |
 |---|---|
-| Storage | `tv-s3`, S3 on `http://tv-s3:7070` inside the `cyextv` network, and on `127.0.0.1:7070` on the host |
+| Storage | `tv-s3`, S3 on `http://tv-s3:7070` inside the `cyextv-storage` network, and on `127.0.0.1:7070` on the host |
 | Serving | `tv-cdn` (`cyex-tv-tv-cdn-1:80` on the `cyextv` network, `127.0.0.1:8083` on the host), reached through the tunnel hostname `cdn.cyex.tv` |
 | Files | `/srv/cyex-tv/cdn/data/cyex-tv-cdn/...` (`CDN_DATA_DIR`) |
-| Served | `GET` and `HEAD` on `/emotes/*`, `/cosmetics/*` and `/avatars/*` only. Everything else is 404, `/originals/` always |
+| Served | `GET` and `HEAD` on `/emotes/<sha256>/<file>`, `/avatars/<sha256>/<file>` and `/cosmetics/(badges, paints or fonts)/<sha256>/<file>`, spelled exactly so and without a query. Everything else is a 404 nobody keeps, `/originals/` always. Cloudflare keeps a copy per address, and a takedown clears the one address each file has |
 | Config | `cdn/Caddyfile`, every number from `env/cdn.env` |
 
 We start with an empty bucket. Nothing is copied over from R2.
@@ -32,8 +32,8 @@ that is already the case, start at step 4.
 ```bash
 sudo mkdir -p /srv/cyex-tv/cdn/data
 ```
-To put it on another volume, set `CDN_DATA_DIR=/that/folder` in the shell or in `compose.env`
-(`docs/deploy.md`) before every compose command below. Use ext4 or xfs, not a network share.
+To put it on another volume, write `CDN_DATA_DIR=/that/folder` into `env/compose.env`: compose, the
+backup and the checks all read it there, and only there. Use ext4 or xfs, not a network share.
 
 ### 2. The keys
 ```bash
@@ -76,9 +76,9 @@ sudo /srv/cyex-tv/infra/scripts/preflight.sh
 ### 5. Start it
 ```bash
 cd /srv/cyex-tv/infra
-docker compose -f compose/docker-compose.yaml --profile cdn up -d --build tv-s3 tv-s3-init tv-cdn
-docker compose -f compose/docker-compose.yaml --profile cdn exec tv-cdn caddy validate --config /etc/caddy/Caddyfile
-docker compose -f compose/docker-compose.yaml --profile cdn up -d api worker
+scripts/compose.sh up -d --build tv-s3 tv-s3-init tv-cdn
+scripts/compose.sh exec tv-cdn caddy validate --config /etc/caddy/Caddyfile
+scripts/compose.sh up -d api worker
 curl -sI http://127.0.0.1:8083/emotes/none    # 404 from Caddy: it's up
 ```
 `tv-s3-init` makes the bucket if it's missing and exits. The first build of `tv-cdn` takes a few
@@ -108,6 +108,7 @@ curl -sI https://cdn.cyex.tv/emotes/$H/2x.webp          # 200, content-type: ima
                                                         # cache-control: public, max-age=31536000, immutable
 curl -sI https://cdn.cyex.tv/cosmetics/badges/<hash>/2x.webp   # 200
 curl -sI https://cdn.cyex.tv/originals/$H               # 404, never 200
+curl -sI "https://cdn.cyex.tv/emotes/$H/2x.webp?x=1"    # 404 (400 from the resize Worker), never 200
 curl -sI https://cdn.cyex.tv/emotes/                    # 404, no listing
 curl -sI -X POST https://cdn.cyex.tv/emotes/$H/2x.webp  # 405
 ```
@@ -124,7 +125,7 @@ You should see 404 for the first 150 or so (the burst limit), then 429.
 ## Tuning the limits
 
 All in `/srv/cyex-tv/infra/env/cdn.env`. Remove the `#`, set the value, then
-`docker compose -f compose/docker-compose.yaml --profile cdn up -d tv-cdn`.
+`scripts/compose.sh up -d tv-cdn`.
 To go back to a default, put the `#` back. Don't leave a variable set but empty.
 
 | Variable | Default | What it does |
@@ -148,25 +149,62 @@ To go back to a default, put the `#` back. Don't leave a variable set but empty.
 The limits only see requests that reach the host: what Cloudflare serves from its cache never
 counts. A page of emotes can load around a hundred pictures at once, so the burst limit must stay
 above that. Raise `CDN_RATE_EVENTS` if real visitors get 429s (watch
-`docker compose logs tv-cdn | grep '"status":429'`); lower it, or the burst, if the host struggles.
-429 responses are never cached. Missing files answer 404 and are cached for one minute; real files
-for a year, because the key is a content hash.
+`scripts/compose.sh logs tv-cdn | grep '"status":429'`); lower it, or the burst, if the host struggles.
+429 responses are never cached. Missing files answer 404 and are cached for one minute, addresses that
+can't be a file not at all; real files for a year, because the key is a content hash.
 
-## Rolling back
+## Going back to R2
 
-Point the env back at R2 (`CYEX_TV_S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com` and the
-R2 keys), restart `api` and `worker`, remove the `cdn` public hostname from the tunnel, reconnect the
-R2 custom domain on `cdn.cyex.tv`, restore the WAF rule (with `/cosmetics/` allowed) and stop
-`tv-cdn`. Files uploaded to `tv-s3` in the meantime are not in R2: copy them first with
-`rclone copy /srv/cyex-tv/cdn/data/cyex-tv-cdn r2:cyex-tv-cdn`. Nothing in the database changes
-either way, because file URLs are built from `CYEX_TV_CDN_URL` and the object key.
+In this order. R2 knows no private folders: from the moment the domain is connected everything in the
+bucket is public, originals included, except for what the rule from step 2 blocks. And the name of an
+original is part of every picture's address.
+
+1. Set the bucket up as `r2` in rclone and make it the same as the folder. That also deletes from the bucket
+   what the folder doesn't have, pictures removed since R2 last served for example. Add `--dry-run` first to
+   see what goes:
+   ```bash
+   rclone sync --header-upload "Cache-Control: public, max-age=31536000, immutable" \
+       --exclude '.sgwtmp/**' /srv/cyex-tv/cdn/data/cyex-tv-cdn r2:cyex-tv-cdn
+   ```
+2. The rule first. In Cloudflare, the `cyex.tv` zone, **Security**, **Security rules**, **Create rule**,
+   **Custom rules**. Name `cyex.tv: block originals`, action **Block**, expression:
+   ```
+   (http.host eq "cdn.cyex.tv" and (http.request.uri contains "?" or not (starts_with(http.request.uri.path, "/emotes/") or starts_with(http.request.uri.path, "/cosmetics/") or starts_with(http.request.uri.path, "/avatars/"))))
+   ```
+   With the resize Worker in place, leave out `http.request.uri contains "?" or`: the Worker refuses
+   foreign queries itself, and this rule would stop its `?w=`.
+3. See that it works while the tunnel still serves the CDN. This has to answer `403`:
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' https://cdn.cyex.tv/originals/x
+   ```
+4. Stop what writes, `scripts/compose.sh stop api worker`, and run step 1's command once more, for what was
+   uploaded and removed meanwhile. The site is away until the end of this step. In `api.env` and `worker.env`:
+   `CYEX_TV_S3_ENDPOINT=https://<account id>.r2.cloudflarestorage.com`, the R2 keys and
+   `CYEX_TV_S3_REGION=auto`. Then `scripts/preflight.sh && scripts/compose.sh up -d api worker`. Go straight on.
+5. **Zero Trust**, Networks, Tunnels, the cyex tunnel, **Public Hostnames**: remove `cdn.cyex.tv`, and its record
+   in DNS if it stays.
+6. **R2**, `cyex-tv-cdn`, Settings, Custom Domains: connect `cdn.cyex.tv`. `r2.dev` stays off.
+7. Once it is active, take the hash from any emote's picture address:
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}\n' https://cdn.cyex.tv/emotes/<hash>/2x.webp    # 200
+   curl -s -o /dev/null -w '%{http_code}\n' https://cdn.cyex.tv/originals/<hash>         # 403
+   ```
+   If the second isn't `403`, disconnect the domain again at once. Then **Caching**, Configuration,
+   **Purge Cache**, **Custom Purge**, **Hostname**, `cdn.cyex.tv`: until step 5 this server still answered for
+   pictures that were removed after step 4.
+8. `scripts/compose.sh rm -sf tv-cdn tv-s3 tv-s3-init`, then `sudo mv env/s3.env env/s3.off.env`, so that deploys and
+   checks no longer expect them. After a week without trouble delete the folder and its off-host copy
+   (`<remote>/pictures`) as well: pictures removed from now on stay in both.
+
+Nothing in the database changes either way, because file URLs are built from `CYEX_TV_CDN_URL` and the
+object key.
 
 ## Backups
 
-The data folder is the only copy of the originals. The nightly `backups/backup.sh` mirrors it to
-`<CYEXTV_BACKUP_REMOTE>/cdn` once that remote is set (`env/backup.env.example`).
-Restore by putting the files back in the same place and running `up -d tv-s3`; objects are plain
-files, so a copy of the folder is a complete copy. Log each restore test in `docs/restores.md`.
+The data folder is the only copy of the originals on this host. The nightly `backups/backup.sh` copies
+it off the host, encrypted, once a remote and its keys are set (`docs/backups.md`); a missing folder is
+an error for as long as `s3.env` exists. Objects are plain files, so a copy of the folder is a complete
+copy. Putting them back: `docs/restore-production.md`. Log each restore test in `docs/restores.md`.
 
 ## Uptime check
 
@@ -177,11 +215,14 @@ files, so a copy of the folder is a complete copy. Log each restore test in `doc
 ## Notes
 
 - `tv-s3` is on `127.0.0.1:7070` only and `tv-cdn` on `127.0.0.1:8083` only: nothing of the CDN is
-  reachable except through the tunnel. `tv-cdn` mounts the data folder read-only and has no keys.
+  reachable except through the tunnel. `tv-cdn` gets the three public folders, read-only, and has no
+  keys: it can't see the originals.
+- `tv-cdn` keeps the folders it started with. After replacing one by hand (a restore, a move), run
+  `scripts/compose.sh up -d --force-recreate tv-s3 tv-s3-init tv-cdn`.
 - Updating Caddy or the plugin: change the pinned versions in `cdn/Dockerfile` on purpose and run
-  `up -d --build tv-cdn`.
-- The CDN services are in the compose profile `cdn`: they start only with `--profile cdn` (or
-  `COMPOSE_PROFILES=cdn` in the shell). Always include it from now on, or a plain `up` leaves the
-  CDN as it is. With the profile, `s3.env` must exist; `cdn.env` is optional.
+  `scripts/compose.sh up -d --build tv-cdn`.
+- The CDN services are in the compose profile `cdn`, which `scripts/compose.sh` adds once `s3.env`
+  exists. `cdn.env` is optional. A `docker compose` typed by hand knows neither the profile nor
+  `compose.env`, so use the script.
 - If the data folder's file system has no extended attributes, versitygw can't keep its metadata
   there. Use ext4 or xfs (the default on Linux), not a network share.
