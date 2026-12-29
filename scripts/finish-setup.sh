@@ -5,11 +5,14 @@
 #   1. copies the storage settings (CYEX_TV_S3_*) that api.env lacks from worker.env
 #   2. makes the env files readable by root and the docker group only
 #   3. restarts the api if it runs without them, and puts the old api.env back if it doesn't come up
-#   4. asks for an alert webhook and a place for off-host backups (Enter skips either one)
-#   5. schedules the nightly backup and the 5-minute check
-#   6. makes a backup now and restores it into a throwaway database
-#   7. runs scripts/prelaunch.sh
-# Values typed here are hidden, go only into the env files and are never printed.
+#   4. asks for an alert webhook and a place for off-host backups (Enter skips either one), or notes that
+#      a backup of your own runs elsewhere: then 5, the nightly backup and 7 are left out
+#   5. makes the two keys those backups are encrypted with, or takes the ones you have (docs/backups.md)
+#   6. schedules the nightly backup and the 5-minute check
+#   7. makes a backup now and restores it into a throwaway database
+#   8. runs scripts/prelaunch.sh
+# Values typed here are hidden, go only into the env files and are never printed. The two backup keys
+# are shown once, on the screen only: they belong in your password manager.
 set -euo pipefail
 
 INFRA="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,7 +22,6 @@ BACKUP_DIR="${CYEXTV_BACKUP_DIR:-/var/backups/cyextv}"
 STATE_DIR="${CYEXTV_CHECK_STATE:-/var/lib/cyextv-check}"
 LOG_DIR="${CYEXTV_LOG_DIR:-/var/log}"
 SAVE_DIR="${CYEXTV_SAVE_DIR:-/root/cyextv-env-before}"
-CDN_DATA="${CYEXTV_CDN_DATA:-/srv/cyex-tv/cdn/data}"
 API_READY="${CYEXTV_API_READY:-http://127.0.0.1:8080/health/ready}"
 USER_NAME="${SUDO_USER:-root}"
 S3_NAMES=(CYEX_TV_S3_ENDPOINT CYEX_TV_S3_BUCKET CYEX_TV_S3_ACCESS_KEY_ID CYEX_TV_S3_SECRET_ACCESS_KEY CYEX_TV_S3_REGION)
@@ -34,7 +36,13 @@ command -v docker > /dev/null || die "Docker isn't installed"
 [ -f "$ENV_DIR/api.env" ] && [ -f "$ENV_DIR/worker.env" ] || die "no api.env and worker.env in $ENV_DIR"
 
 # The last assignment of a name, as written (docker reads the last one too).
-raw() { sed -n "s/^[[:space:]]*$2=//p" "$ENV_DIR/$1" 2> /dev/null | tail -n 1; }
+raw() { sed -n "s/^[[:space:]]*$2=//p" "$ENV_DIR/$1" 2> /dev/null | tail -n 1 || true; }
+unquoted() { raw "$@" | tr -d "\"'"; }
+
+# The folder of the pictures; CYEXTV_CDN_DATA is its older name.
+CDN_DATA="${CDN_DATA_DIR:-$(unquoted compose.env CDN_DATA_DIR)}"
+CDN_DATA="${CDN_DATA:-${CYEXTV_CDN_DATA:-$(unquoted backup.env CYEXTV_CDN_DATA)}}"
+CDN_DATA="${CDN_DATA:-/srv/cyex-tv/cdn/data}"
 
 # set_value FILE NAME VALUE: replaces the name's lines, keeps the rest.
 set_value() {
@@ -47,6 +55,14 @@ set_value() {
     printf '%s=%q\n' "$2" "$3" >> "$tmp"
     cat "$tmp" > "$file"
     rm -f "$tmp"
+}
+
+# own_backup: the owner's own backup runs elsewhere (check.env), and this repo's isn't set up.
+own_backup() {
+    local v
+    v=$(unquoted check.env CYEXTV_BACKUP_ELSEWHERE)
+    case "${v%%[[:space:]#]*}" in yes | true | 1) ;; *) return 1 ;; esac
+    [ -z "$(unquoted backup.env CYEXTV_BACKUP_REMOTE)" ]
 }
 
 api_container() {
@@ -62,10 +78,7 @@ api_has_storage() {
     grep -qE '^CYEX_TV_S3_ENDPOINT=.' <<< "$env"
 }
 start_api() {
-    # The same files deploy.sh passes, so the container only differs by its settings.
-    local args=(-f "$INFRA/compose/docker-compose.yaml")
-    [ ! -f "$ENV_DIR/compose.env" ] || args+=(--env-file "$ENV_DIR/compose.env")
-    docker compose "${args[@]}" up -d --no-deps --no-build api || return 1
+    "$INFRA/scripts/compose.sh" up -d --no-deps --no-build api || return 1
     for _ in $(seq 1 "${CYEXTV_WAIT_TRIES:-45}"); do
         curl -fs -m 3 "$API_READY" > /dev/null && return 0
         sleep 2
@@ -91,7 +104,8 @@ done
 
 step "Who can read the env files"
 chown root:docker "$ENV_DIR"
-chmod 750 "$ENV_DIR"
+# The group writes here because `git pull` replaces the examples (env/README.md).
+chmod 770 "$ENV_DIR"
 for f in "$ENV_DIR"/*.env; do
     chown root:docker "$f"
     chmod 640 "$f"
@@ -139,12 +153,20 @@ fi
 step "Off-host backups"
 if [ -n "$(raw backup.env CYEXTV_BACKUP_REMOTE)" ]; then
     echo "a remote is set"
+elif own_backup; then
+    echo "your own backup runs elsewhere (to set one up here, delete CYEXTV_BACKUP_ELSEWHERE from check.env)"
 else
     echo "A private R2 bucket only for backups, with its own token (Object Read & Write, that bucket only)."
     endpoint=$(ask "S3 endpoint, https://<account id>.r2.cloudflarestorage.com (Enter skips)")
     endpoint="${endpoint%/}"
     if [ -z "$endpoint" ]; then
-        problem "no place for off-host backups: they stay on this server"
+        own=$(ask "Does a backup of your own copy the database and the pictures off this server? (yes, or Enter for no)")
+        if [ "${own,,}" = yes ]; then
+            set_value check.env CYEXTV_BACKUP_ELSEWHERE yes
+            echo "saved: this repo's backup is no longer expected here"
+        else
+            problem "no place for off-host backups: they stay on this server"
+        fi
     elif ! [[ "$endpoint" =~ ^https://[0-9a-f]{32}(\.eu)?\.r2\.cloudflarestorage\.com$ ]]; then
         problem "that isn't an R2 endpoint (without the bucket name at the end); nothing was saved"
     else
@@ -172,6 +194,72 @@ else
     fi
 fi
 
+step "Backup keys"
+SCREEN="${CYEXTV_SCREEN:-/dev/tty}"
+# install_tool COMMAND PACKAGE
+install_tool() {
+    command -v "$1" > /dev/null || { apt-get update -qq && apt-get install -y -qq "$2" > /dev/null; } || true
+    command -v "$1" > /dev/null
+}
+# kept SECRET WHAT: shows it and asks for its end, so a key nobody has kept is never put to use.
+kept() {
+    printf '\n%s\n\n    %s\n\n' "$2" "$1" >> "$SCREEN"
+    [ "$(ask "Put it into your password manager, then type its last 6 characters")" = "${1: -6}" ]
+}
+remote=$(unquoted backup.env CYEXTV_BACKUP_REMOTE)
+if [ -z "$remote" ]; then
+    echo "nothing leaves this server, so none are needed"
+elif ! { : >> "$SCREEN"; } 2> /dev/null; then
+    problem "the backup keys can only be made in a terminal: run this again in one"
+else
+    if [ -n "$(raw backup.env CYEXTV_BACKUP_AGE_RECIPIENT)" ]; then
+        echo "the dumps have theirs"
+    elif ! install_tool age-keygen age; then
+        problem "age couldn't be installed: no dump leaves this server"
+    else
+        secret=""
+        public=$(ask "Your age public key (age1...), or Enter to make a new pair")
+        if [ -z "$public" ]; then
+            pair=$(age-keygen 2> /dev/null) || pair=""
+            public=$(sed -n 's/^# public key: //p' <<< "$pair")
+            secret=$(sed -n '/^AGE-SECRET-KEY-/p' <<< "$pair")
+        fi
+        if ! [[ "$public" =~ ^age1[0-9a-z]+$ ]]; then
+            problem "that isn't an age public key: nothing was saved, and no dump leaves this server"
+        elif [ -n "$secret" ] && ! kept "$secret" "The key that opens the off-host database dumps. It isn't stored on this server:"; then
+            problem "that isn't the end of the key: nothing was saved, and no dump leaves this server"
+        else
+            set_value backup.env CYEXTV_BACKUP_AGE_RECIPIENT "$public"
+            echo "saved: the dumps are encrypted before they leave this server"
+        fi
+    fi
+
+    if [ -n "$(raw backup.env CYEXTV_BACKUP_CRYPT_REMOTE)" ]; then
+        echo "the pictures have theirs"
+    elif ! install_tool rclone rclone; then
+        problem "rclone couldn't be installed: the pictures aren't copied"
+    else
+        # What an earlier server copied opens only with its own password.
+        old=$(ask_hidden "The password of pictures an earlier server copied (hidden), or Enter to make a new one")
+        secret=${old:-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')}
+        obscured=$(rclone obscure - <<< "$secret") || obscured=""
+        # An rclone too old to read the password from here would obscure the hyphen instead.
+        if [ "$(rclone reveal "$obscured" 2> /dev/null)" != "$secret" ]; then
+            problem "this rclone is too old to set up the encrypted copy: the pictures aren't copied"
+        elif [ -z "$old" ] && ! kept "$secret" "The password of the off-host pictures. This server keeps it too, but if you lose the server you need your own copy:"; then
+            problem "that isn't the end of the password: nothing was saved, and the pictures aren't copied"
+        else
+            set_value backup.env RCLONE_CONFIG_CYEXTVCRYPT_TYPE crypt
+            set_value backup.env RCLONE_CONFIG_CYEXTVCRYPT_REMOTE "${remote%/}/pictures"
+            set_value backup.env RCLONE_CONFIG_CYEXTVCRYPT_PASSWORD "$obscured"
+            set_value backup.env CYEXTV_BACKUP_CRYPT_REMOTE cyextvcrypt:
+            echo "saved: the pictures are encrypted before they leave this server"
+        fi
+    fi
+    unset secret pair obscured old
+    echo "docs/backups.md: how to read these copies, and one step in Cloudflare that keeps the dumps from being deleted"
+fi
+
 step "Schedule"
 # The jobs use docker, and read every uploaded file: root's crontab where the user can't.
 cron_user="$USER_NAME"
@@ -182,34 +270,61 @@ fi
 install -d -o "$cron_user" "$BACKUP_DIR" "$STATE_DIR"
 touch "$LOG_DIR/cyextv-backup.log" "$LOG_DIR/cyextv-check.log"
 chown "$cron_user" "$LOG_DIR/cyextv-backup.log" "$LOG_DIR/cyextv-check.log"
+add=""
+if [ "$cron_user" != "$USER_NAME" ]; then
+    # The folders above are root's now: a job left in the user's crontab would fail from tonight on.
+    theirs=$(crontab -u "$USER_NAME" -l 2> /dev/null || true)
+    roots=$(crontab -u root -l 2> /dev/null || true)
+    jobs='/(backups/backup|monitoring/check)\.sh'
+    if grep -qE "$jobs" <<< "$theirs"; then
+        # As they were written, unless root has them already.
+        grep -qE "$jobs" <<< "$roots" || add=$(grep -E "$jobs" <<< "$theirs")$'\n'
+        { grep -vE "$jobs" <<< "$theirs" || true; } | crontab -u "$USER_NAME" -
+        echo "taken out of $USER_NAME's crontab: they need root to read every picture"
+    fi
+fi
 current=$({ crontab -u root -l; [ "$USER_NAME" = root ] || crontab -u "$USER_NAME" -l; } 2> /dev/null || true)
 mine=$(crontab -u "$cron_user" -l 2> /dev/null || true)
-add=""
-grep -q 'backups/backup.sh' <<< "$current" \
+own_backup || grep -q 'backups/backup.sh' <<< "$current$add" \
     || add+="30 3 * * * CYEXTV_ENV_DIR=$ENV_DIR $INFRA/backups/backup.sh >> $LOG_DIR/cyextv-backup.log 2>&1"$'\n'
-grep -q 'monitoring/check.sh' <<< "$current" \
+grep -q 'monitoring/check.sh' <<< "$current$add" \
     || add+="*/5 * * * * CYEXTV_ENV_DIR=$ENV_DIR $INFRA/monitoring/check.sh >> $LOG_DIR/cyextv-check.log 2>&1"$'\n'
 if [ -n "$add" ]; then
     printf '%s\n%s' "$mine" "$add" | sed '/^$/d' | crontab -u "$cron_user" -
-    echo "added to $cron_user's crontab: backup at 03:30, checks every 5 minutes"
+    if own_backup; then
+        echo "added to $cron_user's crontab: checks every 5 minutes"
+    else
+        echo "added to $cron_user's crontab: backup at 03:30, checks every 5 minutes"
+    fi
 else
     echo "already scheduled"
 fi
+if own_backup && grep -q 'backups/backup.sh' <<< "$current"; then
+    echo "the nightly backup was scheduled before and goes on making dumps on this server; it does no harm next to yours"
+fi
 
-step "A backup now, and a test restore"
 as_cron() { if [ "$cron_user" = root ]; then "$@"; else sudo -u "$cron_user" CYEXTV_ENV_DIR="$ENV_DIR" CYEXTV_BACKUP_DIR="$BACKUP_DIR" "$@"; fi; }
-if as_cron "$INFRA/backups/backup.sh" 2>&1 | tee -a "$LOG_DIR/cyextv-backup.log"; then
+if own_backup; then
+    step "Backup"
+    echo "yours runs elsewhere, so none is made or restored here"
+else
+    step "A backup now, and a test restore (the first copy of the pictures takes a while)"
+    as_cron "$INFRA/backups/backup.sh" 2>&1 | tee -a "$LOG_DIR/cyextv-backup.log" \
+        || problem "the backup isn't complete: see above"
     # Found by name: they carry the time.
     dump=$(find "$BACKUP_DIR" -name 'cyextv-*.dump' | sort | tail -n 1)
-    as_cron "$INFRA/backups/restore-test.sh" "$dump" || problem "the test restore failed"
-else
-    problem "the backup failed: see above"
+    if [ -n "$dump" ]; then
+        as_cron "$INFRA/backups/restore-test.sh" "$dump" || problem "the test restore failed"
+    else
+        problem "there is no dump to restore"
+    fi
 fi
 as_cron "$INFRA/monitoring/check.sh" >> "$LOG_DIR/cyextv-check.log" 2>&1 || true
 
 "$INFRA/scripts/prelaunch.sh" || true
 
 step "This run"
+! own_backup || echo "the launch check can't see a backup of your own, so \"Backups\" has one WARN line: expected"
 if [ "${#problems[@]}" = 0 ]; then
     echo "everything it set out to do worked"
 else

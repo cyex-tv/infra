@@ -14,8 +14,8 @@ ENV_DIR="${CYEXTV_ENV_DIR:-/srv/cyex-tv/infra/env}"
 API="${API:-https://api.cyex.tv}"
 SITE="${SITE:-https://cyex.tv}"
 CDN="${CDN:-https://cdn.cyex.tv}"
+MEDIA="${MEDIA:-https://media.cyex.tv}"
 BACKUP_DIR="${CYEXTV_BACKUP_DIR:-/var/backups/cyextv}"
-CDN_DATA="${CYEXTV_CDN_DATA:-/srv/cyex-tv/cdn/data}"
 CHECK_LOG="${CYEXTV_CHECK_LOG:-/var/log/cyextv-check.log}"
 TEST_ALERT=0
 [ "${1:-}" = "--send-test-alert" ] && TEST_ALERT=1
@@ -35,6 +35,13 @@ value() {
     [ -r "$ENV_DIR/$1" ] || return 1
     sed -n "s/^[[:space:]]*$2=//p" "$ENV_DIR/$1" | tail -n 1 | sed 's/^"\(.*\)"$/\1/; s/^'"'"'\(.*\)'"'"'$/\1/'
 }
+
+# The folder of the pictures (CYEXTV_CDN_DATA is its older name), and where the checks keep their state.
+CDN_DATA="${CDN_DATA_DIR:-$(value compose.env CDN_DATA_DIR)}"
+CDN_DATA="${CDN_DATA:-${CYEXTV_CDN_DATA:-$(value backup.env CYEXTV_CDN_DATA)}}"
+CDN_DATA="${CDN_DATA:-/srv/cyex-tv/cdn/data}"
+CHECK_STATE="${CYEXTV_CHECK_STATE:-$(value check.env CYEXTV_CHECK_STATE)}"
+CHECK_STATE="${CHECK_STATE:-/var/lib/cyextv-check}"
 
 # Every scheduled job on the host we can read: this user's crontab, root's (with sudo -n), cron.d
 # and systemd timers. Used to see that the backup, the CDN copy and the alerts are scheduled.
@@ -57,7 +64,10 @@ section "The stack"
 if ! has docker; then
     fail "docker isn't installed or not on PATH"
 else
-    for svc in tv-db api events worker web tv-cdn; do
+    services="tv-db api events worker web"
+    [ ! -e "$ENV_DIR/s3.env" ] || services="$services tv-s3 tv-cdn"
+    [ ! -e "$ENV_DIR/media-worker.env" ] || services="$services tv-media-worker"
+    for svc in $services; do
         id=$(docker ps -q --filter label=com.docker.compose.project=cyex-tv \
             --filter "label=com.docker.compose.service=$svc" 2> /dev/null | head -n 1)
         if [ -z "$id" ]; then
@@ -160,11 +170,24 @@ section "Public"
 for page in terms privacy guidelines takedowns help; do
     [ "$(code "$SITE/$page")" = 200 ] && pass "$SITE/$page" || fail "$SITE/$page (want 200)"
 done
-originals=$(code -I "$CDN/originals/x")
-case "$originals" in
-    403 | 404) pass "originals aren't public on the CDN ($originals)" ;;
-    *) fail "$CDN/originals/x answered $originals (want 403 or 404: docs/self-hosted-cdn.md)" ;;
-esac
+# The original of a listed emote: it exists, so "not found" means closed and not just missing.
+sha=$(curl -s -m 15 -H 'Content-Type: application/json' \
+    -d '{"query":"{ searchEmotes(query: \"\", page: 1, perPage: 1) { items { host } } }"}' "$API/v1/gql" \
+    | sed -nE 's#.*/emotes/([0-9a-f]{64}).*#\1#p')
+if [ -z "$sha" ]; then
+    skip "whether originals are public (no emote is listed to ask for)"
+else
+    originals=$(code -I "$CDN/originals/$sha")
+    case "$originals" in
+        403 | 404) pass "originals aren't public on the CDN ($originals)" ;;
+        *) fail "$CDN/originals/<a listed emote> answered $originals (want 403 or 404: docs/self-hosted-cdn.md)" ;;
+    esac
+fi
+if [ -e "$ENV_DIR/media-worker.env" ]; then
+    # One rule in Cloudflare is all that keeps uploads nobody has checked private.
+    [ "$(code "$MEDIA/uploads/test")" = 403 ] && pass "raw offline screen uploads aren't public" \
+        || fail "$MEDIA/uploads/test isn't blocked (want 403: docs/offline-screens.md, step 2)"
+fi
 headers=$(curl -sI -m 15 "$SITE/developers" | tr 'A-Z' 'a-z')
 for h in strict-transport-security x-content-type-options content-security-policy x-frame-options referrer-policy; do
     printf '%s' "$headers" | grep -q "^$h:" && pass "$SITE sends $h" || fail "$SITE doesn't send $h (owner-steps: security headers)"
@@ -179,7 +202,7 @@ if [ -x "$INFRA/scripts/preflight.sh" ] || [ -r "$INFRA/scripts/preflight.sh" ];
     else
         fail "preflight found missing values:"
     fi
-    printf '%s\n' "$out" | grep -E '^(MISSING|optional|FATAL)' | awk '!seen[$0]++' | sed 's/^/      /'
+    printf '%s\n' "$out" | grep -E '^(MISSING|optional|note|FATAL)' | awk '!seen[$0]++' | sed 's/^/      /'
 fi
 if [ -r "$ENV_DIR/api.env" ]; then
     # The compose file sets this one, not api.env: ask the running container.
@@ -192,7 +215,9 @@ if [ -r "$ENV_DIR/api.env" ]; then
         fail "the api runs without CYEX_TV_TRUST_CLOUDFLARE=true, so rate limits count every visitor as Cloudflare"
     fi
     [ -n "$(value api.env CYEX_TV_OWNER_IDS)" ] && pass "the owner is set" || fail "api.env: CYEX_TV_OWNER_IDS is empty"
-    provider=$(value api.env CYEX_TV_PAYMENT_PROVIDER)
+    # Where new checkouts go, and whether they take real money there. Polar's environment is
+    # production when it isn't set.
+    provider=$(value api.env CYEX_TV_PAYMENT_PROVIDER | tr -d '[:space:]' | tr 'A-Z' 'a-z')
     provider=${provider:-polar}
     if [ "$provider" = stripe ]; then
         api_key=$(value api.env CYEX_TV_STRIPE_SECRET_KEY)
@@ -201,8 +226,12 @@ if [ -r "$ENV_DIR/api.env" ]; then
             fail "api.env: the Stripe key or webhook secret is empty (the shop can't take payments)"
         elif [[ "$api_key" == *_test_* ]]; then
             fail "api.env: CYEX_TV_STRIPE_SECRET_KEY is a test key (payments go to the sandbox)"
+        elif ! [[ "$api_key" =~ ^[rs]k_live_ ]]; then
+            fail "api.env: CYEX_TV_STRIPE_SECRET_KEY isn't a live secret or restricted key"
         else
             pass "Stripe is set up with a live key"
+            [[ "$api_key" != sk_* ]] \
+                || printf '      note: it may do everything in the account; a restricted key is enough (platform docs/setup/owner-steps.md, Stripe)\n'
         fi
         if [ ! -r "$ENV_DIR/worker.env" ]; then
             skip "worker.env (it isn't readable)"
@@ -210,8 +239,10 @@ if [ -r "$ENV_DIR/api.env" ]; then
             fail "worker.env: CYEX_TV_STRIPE_SECRET_KEY is empty (the worker can't end Stripe subscriptions)"
         elif [[ "$worker_key" == *_test_* ]]; then
             fail "worker.env: CYEX_TV_STRIPE_SECRET_KEY is a test key"
+        elif [ "$worker_key" != "$api_key" ]; then
+            fail "worker.env: CYEX_TV_STRIPE_SECRET_KEY isn't the one in api.env"
         else
-            pass "the worker has a live Stripe key"
+            pass "the worker has the same live Stripe key"
         fi
         prices_missing=
         for n in MONTHLY YEARLY GIFT_MONTH GIFT_YEAR; do
@@ -222,9 +253,9 @@ if [ -r "$ENV_DIR/api.env" ]; then
     elif [ "$provider" != polar ]; then
         fail "api.env: CYEX_TV_PAYMENT_PROVIDER must be polar or stripe"
     fi
-    # While Stripe sells, Polar still renews older subscriptions: a gap there is something to look at.
+    # While another provider sells, Polar still renews older subscriptions: a gap there is something to look at.
     polar_gap=fail
-    [ "$provider" = stripe ] && polar_gap=warn
+    [ "$provider" = polar ] || polar_gap=warn
     polar_env=$(value api.env CYEX_TV_POLAR_ENV)
     if [ -z "$(value api.env CYEX_TV_POLAR_ACCESS_TOKEN)" ] || [ -z "$(value api.env CYEX_TV_POLAR_WEBHOOK_SECRET)" ]; then
         "$polar_gap" "api.env: the Polar token or webhook secret is empty (Polar payments and renewals don't arrive)"
@@ -242,44 +273,76 @@ else
 fi
 
 section "Backups (launch: Operations)"
-latest=$(ls -t "$BACKUP_DIR"/cyextv-*.dump "$BACKUP_DIR"/cyextv-*.dump.age 2> /dev/null | head -n 1)
-if [ -z "$latest" ]; then
-    fail "no database dump in $BACKUP_DIR: has backups/backup.sh ever run?"
+# As own_backup in finish-setup.sh: with a remote set, this repo's backup is in use.
+own=$(value check.env CYEXTV_BACKUP_ELSEWHERE)
+case "${own%%[[:space:]#]*}" in yes | true | 1) elsewhere=1 ;; *) elsewhere=0 ;; esac
+[ -z "$(value backup.env CYEXTV_BACKUP_REMOTE)" ] || elsewhere=0
+if [ "$elsewhere" = 1 ]; then
+    warn "the backup is your own (CYEXTV_BACKUP_ELSEWHERE in check.env), and nothing here can see it: check that it has today's database and the pictures, and that a restore works"
 else
-    h=$(age_hours "$latest")
-    [ "$h" -le 26 ] && pass "the newest database dump is $h hours old" || fail "the newest database dump is $h hours old (want under 26)"
-    [ "$(stat -c %s "$latest")" -gt 10000 ] || fail "the newest dump is under 10 KB: it's probably empty"
-fi
-scheduled "backups/backup.sh" && pass "the nightly backup is scheduled" || fail "backups/backup.sh isn't in any crontab or timer"
-remote=$(value backup.env CYEXTV_BACKUP_REMOTE || true)
-[ -z "$remote" ] && remote="${CYEXTV_BACKUP_REMOTE:-}"
-if [ -z "$remote" ]; then
-    fail "CYEXTV_BACKUP_REMOTE isn't set: the dumps stay on this server only"
-elif has rclone; then
-    # In a subshell: backup.env may carry the remote's own rclone settings.
-    if [ -n "$(set -a; [ -r "$ENV_DIR/backup.env" ] && . "$ENV_DIR/backup.env"; rclone lsf --files-only --include 'cyextv-*' --max-age 26h "$remote" 2> /dev/null | head -n 1)" ]; then
-        pass "the off-host copy has a dump from the last 26 hours"
+    latest=$(ls -t "$BACKUP_DIR"/cyextv-*.dump "$BACKUP_DIR"/cyextv-*.dump.age 2> /dev/null | head -n 1)
+    if [ -z "$latest" ]; then
+        fail "no database dump in $BACKUP_DIR: has backups/backup.sh ever run?"
     else
-        fail "the off-host copy has no dump from the last 26 hours (or rclone can't reach it)"
+        h=$(age_hours "$latest")
+        [ "$h" -le 26 ] && pass "the newest database dump is $h hours old" || fail "the newest database dump is $h hours old (want under 26)"
+        [ "$(stat -c %s "$latest")" -gt 10000 ] || fail "the newest dump is under 10 KB: it's probably empty"
     fi
-else
-    skip "the off-host copy (rclone isn't installed for this user)"
-fi
-[ -n "$(value backup.env CYEXTV_BACKUP_AGE_RECIPIENT || true)" ] && pass "dumps are encrypted before upload" \
-    || warn "CYEXTV_BACKUP_AGE_RECIPIENT isn't set: dumps are uploaded unencrypted"
-if [ -d "$CDN_DATA" ]; then
-    { [ -n "$remote" ] && scheduled "backups/backup.sh"; } || scheduled "$CDN_DATA" || scheduled "cdn/data" \
-        && pass "the CDN data folder (the only copy of the originals) is copied off the host on a schedule" \
-        || fail "nothing copies $CDN_DATA off the host: it's the only copy of every uploaded original (docs/self-hosted-cdn.md, Backups)"
-else
-    skip "the CDN data folder ($CDN_DATA isn't here: R2 instead of the self-hosted CDN?)"
-fi
-last_restore=$(grep -oE '^\| *20[0-9]{2}[-/][0-9]{2}[-/][0-9]{2}' "$INFRA/docs/restores.md" 2> /dev/null | tail -n 1 | tr -dc '0-9-/')
-if [ -z "$last_restore" ]; then
-    fail "no restore test is logged in docs/restores.md (run backups/restore-test.sh, then add the row)"
-else
-    days=$(( ($(date +%s) - $(date -d "${last_restore//\//-}" +%s 2> /dev/null || date +%s)) / 86400 ))
-    [ "$days" -le 90 ] && pass "the last restore test was $last_restore" || warn "the last restore test was $last_restore, $days days ago"
+    scheduled "backups/backup.sh" && pass "the nightly backup is scheduled" || fail "backups/backup.sh isn't in any crontab or timer"
+    # Written by the last run in which the dump, its copy and the pictures' copy all worked.
+    complete=$(cat "$CHECK_STATE/backup-ok" 2> /dev/null)
+    recent=0
+    if ! [[ "$complete" =~ ^[0-9]+$ ]]; then
+        fail "no backup was complete yet (sudo scripts/finish-setup.sh makes one)"
+    else
+        h=$(( ($(date +%s) - complete) / 3600 ))
+        if [ "$h" -lt 26 ]; then
+            recent=1
+            pass "the last complete backup is $h hours old"
+        else
+            fail "the last complete backup is $h hours old (want under 26): /var/log/cyextv-backup.log says why"
+        fi
+    fi
+    remote=$(value backup.env CYEXTV_BACKUP_REMOTE || true)
+    [ -z "$remote" ] && remote="${CYEXTV_BACKUP_REMOTE:-}"
+    # In a subshell: backup.env may carry the remote's own rclone settings.
+    off_host() { (set -a; [ -r "$ENV_DIR/backup.env" ] && . "$ENV_DIR/backup.env"; rclone lsf "$@" 2> /dev/null | head -n 1); }
+    if [ -z "$remote" ]; then
+        fail "CYEXTV_BACKUP_REMOTE isn't set: dumps and pictures stay on this server only"
+    elif has rclone; then
+        if [ -n "$(off_host --files-only --include 'cyextv-*.dump.age' --max-age 26h "$remote")" ]; then
+            pass "the off-host copy has a dump from the last 26 hours"
+        else
+            fail "the off-host copy has no encrypted dump from the last 26 hours (or rclone can't reach it)"
+        fi
+        if [ -n "$(off_host --files-only --include 'cyextv-*.dump' "$remote")$(off_host "$remote/cdn")" ]; then
+            warn "unencrypted copies from before are still off-host (docs/backups.md, \"Plain copies from before\")"
+        fi
+    else
+        skip "the off-host copy (rclone isn't installed for this user)"
+    fi
+    if [ -n "$remote" ]; then
+        [ -n "$(value backup.env CYEXTV_BACKUP_AGE_RECIPIENT || true)" ] && pass "dumps are encrypted before they leave" \
+            || fail "CYEXTV_BACKUP_AGE_RECIPIENT isn't set: no dump leaves this server (sudo scripts/finish-setup.sh)"
+    fi
+    if [ -e "$ENV_DIR/s3.env" ] || [ -d "$CDN_DATA" ]; then
+        if [ ! -d "$CDN_DATA" ]; then
+            fail "there is no $CDN_DATA: write CDN_DATA_DIR=<the folder of the pictures> into compose.env"
+        elif [ -n "$remote" ] && [ "$recent" = 1 ]; then
+            pass "the pictures (this server has the only copy of the originals) were copied off it, encrypted"
+        else
+            fail "the pictures in $CDN_DATA have no fresh copy off this server: it has the only one of every original (docs/backups.md)"
+        fi
+    else
+        skip "the pictures' folder (no s3.env and no $CDN_DATA: R2 instead of the self-hosted CDN?)"
+    fi
+    last_restore=$(grep -oE '^\| *20[0-9]{2}[-/][0-9]{2}[-/][0-9]{2}' "$INFRA/docs/restores.md" 2> /dev/null | tail -n 1 | tr -dc '0-9-/')
+    if [ -z "$last_restore" ]; then
+        fail "no restore test is logged in docs/restores.md (run backups/restore-test.sh, then add the row)"
+    else
+        days=$(( ($(date +%s) - $(date -d "${last_restore//\//-}" +%s 2> /dev/null || date +%s)) / 86400 ))
+        [ "$days" -le 90 ] && pass "the last restore test was $last_restore" || warn "the last restore test was $last_restore, $days days ago"
+    fi
 fi
 
 section "Alerts (launch: Operations)"

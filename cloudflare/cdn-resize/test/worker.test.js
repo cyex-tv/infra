@@ -58,6 +58,28 @@ test('a resize asks Cloudflare Images for our own file and caches it for good', 
   assert.deepEqual(e.seen[1], { url: `https://cdn.cyex.tv/emotes/${SHA}/4x.webp`, init: { method: 'HEAD' } });
 });
 
+test('a still frame is made without the animation', async () => {
+  const e = edge();
+  assert.equal((await e.call(`/emotes/${SHA}/2x_static.webp?w=48`)).status, 200);
+  assert.equal(e.seen[0].url, `https://cdn.cyex.tv/emotes/${SHA}/4x.webp`);
+  assert.equal(e.seen[0].init.cf.image.anim, false);
+});
+
+test('when no size can be made, the named file comes as it is, and only for minutes', async () => {
+  for (const failure of [502, 429, 404]) {
+    const file = () => new Response('the file', { headers: { 'content-type': 'image/webp' } });
+    const e = edge({ origin: (_, init) => (init?.cf ? new Response('no', { status: failure }) : file()) });
+    const res = await e.call(`/emotes/${SHA}/2x.webp?w=32&format=auto`, { headers: { accept: 'image/avif' } });
+    assert.equal(res.status, 200, String(failure));
+    assert.equal(await res.text(), 'the file');
+    assert.equal(res.headers.get('content-type'), 'image/webp');
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=300');
+    assert.equal(res.headers.get('vary'), 'Accept');
+    assert.equal(e.seen[1].url, `https://cdn.cyex.tv/emotes/${SHA}/2x.webp`);
+    assert.equal(e.store.size, 0);
+  }
+});
+
 test('a taken-down original takes its cached variants with it', async () => {
   let live = true;
   const e = edge({ origin: () => (live ? new Response('pixels', { headers: { 'content-type': 'image/webp' } }) : new Response(null, { status: 404 })) });
@@ -93,7 +115,7 @@ test('a missing file or a failed resize is never cached for long', async () => {
 
 test('a refused request never reaches the origin', async () => {
   const e = edge();
-  for (const path of [`/originals/${SHA}?w=48`, `/emotes/${SHA}/2x.webp?w=49`, `/emotes/${SHA}/2x.webp?w=48&url=http://169.254.169.254/`]) {
+  for (const path of [`/originals/${SHA}?w=48`, `/emotes/${SHA}/2x.webp?w=49`, `/emotes/${SHA}/2x.webp?x=1`, `/emotes/${SHA}/2x.webp?w=48&url=http://169.254.169.254/`]) {
     const res = await e.call(path);
     assert.equal(res.status, 400, path);
   }

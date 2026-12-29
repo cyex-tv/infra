@@ -30,11 +30,12 @@ Finished screens are in `offline-screens/`. This rule lets the public see only t
 2. **Create rule**, **Custom rules**. Name: `media.cyex.tv only finished screens`.
 3. Select **Edit expression** and paste:
    ```
-   (http.host eq "media.cyex.tv" and not starts_with(http.request.uri.path, "/offline-screens/"))
+   (http.host eq "media.cyex.tv" and (http.request.uri contains "?" or not starts_with(http.request.uri.path, "/offline-screens/")))
    ```
 4. Action: **Block**. Select **Deploy**.
 
-It only looks at `media.cyex.tv`, so no other address is affected.
+It only looks at `media.cyex.tv`, so no other address is affected. Addresses with a `?` are blocked because
+Cloudflare would keep a second copy under each, which removing a screen doesn't clear.
 
 ## 3. Connect media.cyex.tv
 1. Go back to **R2 object storage**, open `cyex-tv-media`, then **Settings**.
@@ -127,9 +128,11 @@ From anywhere:
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' https://media.cyex.tv/uploads/test
 curl -s -o /dev/null -w '%{http_code}\n' https://media.cyex.tv/offline-screens/test
+curl -s -o /dev/null -w '%{http_code}\n' "https://media.cyex.tv/offline-screens/test?x=1"
 ```
-The first must answer `403` (blocked) and the second `404` (allowed, but there is no such file). If
-the first answers `404`, the rule from step 2 isn't working: fix that before anyone uploads.
+The first must answer `403` (blocked), the second `404` (allowed, but there is no such file) and the
+third `403`. If the first or the third answers `404`, the rule from step 2 isn't working: fix that before
+anyone uploads.
 
 Then upload a short video on cyex.tv with your own account. It should go through checking and
 converting to ready, within a minute or two for most files.
@@ -145,12 +148,23 @@ converting to ready, within a minute or two for most files.
 Put a `#` in front of the five `CYEX_TV_MEDIA_...` lines in `api.env`, then:
 ```bash
 cd /srv/cyex-tv/infra
-docker compose -f compose/docker-compose.yaml --profile media rm -sf tv-media-worker
-sudo mv env/media-worker.env env/media-worker.off.env
-scripts/deploy.sh --no-pull
+scripts/compose.sh up -d api
 ```
-Screens stop showing and uploads close. The files stay in the bucket. To switch it on again, rename
-the file back, remove the `#` and deploy.
+Screens stop showing and uploads close. The files stay in the bucket, and whoever kept an address can
+still open it. So leave `media-worker.env` and the media worker as they are: it is the only one that
+deletes screens, also those staff remove and those of people whose account is erased. To switch it on
+again, remove the `#` and repeat the command.
+
+**For good:**
+1. In Cloudflare, **R2 object storage**, `cyex-tv-media`, **Settings**, **Custom Domains**: disconnect
+   `media.cyex.tv`. From then on nothing in the bucket is public.
+2. On the server:
+   ```bash
+   cd /srv/cyex-tv/infra
+   scripts/compose.sh rm -sf tv-media-worker
+   sudo mv env/media-worker.env env/media-worker.off.env
+   ```
+3. Delete the bucket: with the media worker gone, nothing else removes what people ask to have erased.
 
 If the key may have leaked, delete it on the API Tokens page, make a new one as in step 6, and put it
 in both files.

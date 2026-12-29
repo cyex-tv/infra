@@ -32,6 +32,9 @@ ingress:
 (`<project>-<service>-1`) and their ports inside Docker. A `cloudflared` installed on the host would
 use the `127.0.0.1` ports from the compose instead (8080, 8081, 8082 and 8083 for the CDN).
 
+`cyextv` holds what visitors reach: api, events, web and `tv-cdn`. The database and the storage service
+are on networks of their own (`cyextv-database`, `cyextv-storage`); never connect `cloudflared` to those.
+
 `cdn.cyex.tv` is served by `tv-cdn` from our own storage (`docs/self-hosted-cdn.md`). Before that it was
 R2's custom domain (platform `docs/setup/owner-steps.md`, Phase 3); disconnect that first, or the name
 is taken.

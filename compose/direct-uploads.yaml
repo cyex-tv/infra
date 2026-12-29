@@ -1,0 +1,9 @@
+# Only where direct uploads are set up (CYEX_TV_S3_UPLOAD_ENDPOINT in api.env; scripts/compose.sh adds
+# this file then): tv-cdn passes the signed uploads on to tv-s3.
+services:
+  tv-cdn:
+    networks: [cyextv, storage]
+
+networks:
+  storage:
+    name: cyextv-storage
