@@ -60,10 +60,10 @@ CYEX_TV_CDN_URL=https://cdn.cyex.tv
 The region must be `us-east-1`: `tv-s3` (versitygw) refuses requests signed for any other region
 with 400, and uploads then say "Uploads aren't available right now".
 
-### 4. The purge token (worker)
+### 4. The purge token (worker and api)
 Cloudflare caches every picture for up to a year, so a taken-down emote must be purged from its
 cache. In Cloudflare: My Profile, API Tokens, Create Token, Custom token, permission
-**Zone, Cache Purge, Purge**, zone resource **cyex.tv** only. Then in `worker.env`:
+**Zone, Cache Purge, Purge**, zone resource **cyex.tv** only. Then in `worker.env` and `api.env`:
 ```
 CYEX_TV_CLOUDFLARE_ZONE_ID=<the cyex.tv zone id, on the zone's Overview page>
 CYEX_TV_CLOUDFLARE_PURGE_TOKEN=<the token>

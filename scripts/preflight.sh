@@ -209,6 +209,10 @@ for f in worker.env media-worker.env; do
     done
 done
 
+# The api runs without them, only less promptly.
+[ -n "$(value api.env CYEX_TV_CLOUDFLARE_ZONE_ID)" ] && [ -n "$(value api.env CYEX_TV_CLOUDFLARE_PURGE_TOKEN)" ] \
+    || soft "api.env: CYEX_TV_CLOUDFLARE_ZONE_ID and CYEX_TV_CLOUDFLARE_PURGE_TOKEN, the same as in worker.env (without both, a changed set or a removed emote can stay in Cloudflare's copy of the API's answers for a minute or two)"
+
 # Optional, but say so.
 [ -r "$DIR/check.env" ] && [ -n "$(value check.env CYEXTV_ALERT_WEBHOOK)" ] \
     || soft "check.env: CYEXTV_ALERT_WEBHOOK (alerts only go to the log)"

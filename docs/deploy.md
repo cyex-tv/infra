@@ -25,7 +25,9 @@ Files made elsewhere can be copied in by passing their folder: `sudo scripts/ins
 copies them into the env dir. The script clones or updates the platform next to this repo
 (`/srv/cyex-tv/platform`), sets the permissions, refuses to go on if an env file is tracked by git
 or readable by everyone, runs `scripts/preflight.sh`, builds and starts everything, waits for it to
-answer, and installs the backup and check cron jobs. It's safe to run again for an update. Then add
+answer, and installs the backup and check cron jobs. If it stops half way, put right what it names and run
+it again. Once there is an api container it changes nothing: updates go through `scripts/deploy.sh`
+("Updating" below), which can go back. After the first install, add
 the tunnel hostnames (`docs/tunnel.md`), run `scripts/smoke.sh` from anywhere, and do
 `docs/first-sweep.md`.
 
@@ -74,6 +76,10 @@ there is one, `tv-s3`, and `tv-cdn` with a picture of a listed emote. The Rust c
 builds, so a normal deploy compiles only what changed: the site stays responsive during the build,
 and the swap itself is a few seconds per service. A failed build changes nothing, and neither does an
 env file that misses something: the script says which line to add.
+
+When every service answers but compose couldn't start every container, the script ends with an error, not
+with "deployed": some containers may be the ones from before. Put right what compose names, then run
+`scripts/compose.sh up -d --no-build`.
 
 With `media-worker.env` in place the media worker is built and swapped too
 (`docs/offline-screens.md`). Its first build also compiles ffmpeg, which takes some minutes.

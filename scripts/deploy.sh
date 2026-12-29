@@ -188,10 +188,18 @@ need_database() {
 }
 
 # start: only containers whose image or settings changed are recreated; the rest keep running.
+all_started=1
 start() {
     compose up -d --no-build && return
+    all_started=0
     echo "not every container started" >&2
     need_database
+}
+
+# need_all_started: after check. Where compose stopped half way, containers from before may still answer.
+need_all_started() {
+    [ "$all_started" = 1 ] \
+        || die "every service answers, but not every container started (compose says why, under \"$1\" above), so some may still be the ones from before. Put that right, then: scripts/compose.sh up -d --no-build"
 }
 
 if [ "$back" = 1 ]; then
@@ -212,11 +220,12 @@ if [ "$back" = 1 ]; then
     [ "$found" = 1 ] || die "no images from an earlier deploy are kept here"
     start
     check || die "not every service came back. scripts/deploy.sh --back once more returns to the images that ran until now"
+    need_all_started "Back to the images from before the last deploy"
     echo "swapped. The next deploy builds what is on main, so fix or revert it there first"
     exit 0
 fi
 
-[ -d "$PLATFORM/.git" ] || die "no platform checkout at $PLATFORM (run scripts/install.sh first)"
+[ -d "$PLATFORM/.git" ] || die "no platform checkout at $PLATFORM (on a new server run scripts/install.sh; otherwise: git clone https://github.com/cyex-tv/platform $PLATFORM)"
 
 if [ "$pull" = 1 ]; then
     step "Pull"
@@ -262,6 +271,8 @@ if ! check; then
     can_go_back || die "not every service came back, and --back can't help this time: the api from before doesn't start once the new one has changed the database. The logs named above say what to fix; if the api's has no error, it may still be changing the database (docs/deploy.md, \"Rolling back\")"
     die "not every service came back. scripts/deploy.sh --back returns to the images from before"
 fi
+
+need_all_started Swap
 
 # The images the swap replaced a deploy ago are untagged now; the build cache (cargo and npm) is kept.
 docker image prune -f > /dev/null

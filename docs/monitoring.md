@@ -52,7 +52,8 @@ webhook doesn't take is sent again by the next run:
 | `cancels` | the same for ending a subscription at Polar or Stripe: it would renew |
 | `storage` | `tv-s3` doesn't answer, or the worker logged errors from tv-s3 or R2 in the last 10 minutes |
 | `disk` | the Docker disk is 80 % full or more |
-| `backup` | the last nightly backup in which every step worked is over 26 hours old (`docs/backups.md`; `/var/log/cyextv-backup.log` says why). Off with `CYEXTV_BACKUP_ELSEWHERE=yes` in `check.env`, for a backup of your own |
+| `disk-pictures`, `disk-backups` | the same for the folder of the pictures (`CDN_DATA_DIR`) and that of the dumps (`/var/backups/cyextv`), each only where it is on another disk than the ones before it |
+| `backup` | the last nightly backup in which every step worked is over 26 hours old (`docs/backups.md`; `/var/log/cyextv-backup.log` says why). Off with `CYEXTV_BACKUP_ELSEWHERE=yes` in `check.env`, for a backup of your own, while `backup.env` names no `CYEXTV_BACKUP_REMOTE` |
 | `r2-usage` | (optional, hourly) this month's R2 storage, class A or class B operations pass 80 % of the free tier (10 GB, 1.000.000, 10.000.000), counted across the whole Cloudflare account. Alerts on the first run, since usage only grows within a month |
 
 Install:

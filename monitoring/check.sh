@@ -23,6 +23,16 @@ CF_TOKEN="${CYEXTV_CF_ANALYTICS_TOKEN:-}"
 R2_WARN_PCT="${CYEXTV_R2_WARN_PCT:-80}"
 mkdir -p "$STATE"
 
+# value FILE NAME: the last assignment of NAME in an env file, quotes stripped.
+value() { sed -n "s/^[[:space:]]*$2=//p" "$ENV_DIR/$1" 2> /dev/null | tail -n 1 | tr -d "\"'"; }
+
+# The folder of the pictures (CYEXTV_CDN_DATA is its older name), and that of the dumps.
+CDN_DATA="${CDN_DATA_DIR:-$(value compose.env CDN_DATA_DIR)}"
+CDN_DATA="${CDN_DATA:-${CYEXTV_CDN_DATA:-$(value backup.env CYEXTV_CDN_DATA)}}"
+CDN_DATA="${CDN_DATA:-/srv/cyex-tv/cdn/data}"
+BACKUP_DIR="$(value backup.env CYEXTV_BACKUP_DIR)"
+BACKUP_DIR="${BACKUP_DIR:-${CYEXTV_BACKUP_DIR:-/var/backups/cyextv}}"
+
 now() { date -u +%FT%TZ; }
 
 # notify MESSAGE: false when the webhook didn't take it.
@@ -171,20 +181,42 @@ if [ -e "$ENV_DIR/media-worker.env" ]; then
     fi
 fi
 
-# 4. Disk.
-used=$(df --output=pcent "$DISK_PATH" | tail -n 1 | tr -dc '0-9')
-if [ -z "$used" ]; then
-    report disk fail "can't tell how full $DISK_PATH is (CYEXTV_DISK_PATH in check.env)"
-elif [ "$used" -ge "$DISK_MAX" ]; then
-    report disk fail "$DISK_PATH is ${used} % full"
-else
-    report disk ok ""
-fi
+# 4. Disks: Docker's, and those of the pictures and the dumps where these are on others.
+# disk NAME PATH [HINT]
+disk() {
+    local used
+    used=$(df --output=pcent "$2" | tail -n 1 | tr -dc '0-9')
+    if [ -z "$used" ]; then
+        report "$1" fail "can't tell how full $2 is${3:-}"
+    elif [ "$used" -ge "$DISK_MAX" ]; then
+        report "$1" fail "$2 is ${used} % full"
+    else
+        report "$1" ok ""
+    fi
+}
+disk disk "$DISK_PATH" " (CYEXTV_DISK_PATH in check.env)"
+seen=" $(stat -c %d "$DISK_PATH" 2> /dev/null) "
+for folder in "disk-pictures $CDN_DATA" "disk-backups $BACKUP_DIR"; do
+    name="${folder%% *}"
+    folder="${folder#* }"
+    [ -d "$folder" ] || continue
+    device=$(stat -c %d "$folder" 2> /dev/null) || device="$folder"
+    case "$seen" in
+        # One alert per disk; an older one of this name is over.
+        *" $device "*) report "$name" ok "" ;;
+        *)
+            disk "$name" "$folder"
+            seen="$seen$device "
+            ;;
+    esac
+done
 
 # 5. The nightly backup: backups/backup.sh writes down when a run last had every step work. Until there
 # is such a run, the time this check first looked counts. Nothing to look at where the owner's own backup
-# runs elsewhere: what was noted goes too, so that the check starts afresh without that line.
+# runs elsewhere and this repo's has no remote (own_backup in scripts/finish-setup.sh): what was
+# noted goes too, so that the check starts afresh without that line.
 case "${CYEXTV_BACKUP_ELSEWHERE:-}" in yes | true | 1) elsewhere=1 ;; *) elsewhere=0 ;; esac
+[ -z "$(value backup.env CYEXTV_BACKUP_REMOTE)" ] || elsewhere=0
 [ "$elsewhere" = 1 ] || [ -s "$STATE/backup-watched" ] || date +%s > "$STATE/backup-watched"
 last=$(cat "$STATE/backup-ok" 2> /dev/null || cat "$STATE/backup-watched" 2> /dev/null)
 if [ "$elsewhere" = 1 ]; then

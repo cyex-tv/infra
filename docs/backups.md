@@ -40,7 +40,9 @@ CYEXTV_BACKUP_ELSEWHERE=yes
 ```
 `finish-setup.sh` writes it when you skip the off-host bucket and answer `yes` to the question after it. The
 `backup` check is then off: only your own backup can tell you that it failed. `finish-setup.sh` makes no
-backup and doesn't schedule one. `scripts/prelaunch.sh` still reports this repo's backup as failed.
+backup and doesn't schedule one. `scripts/prelaunch.sh` has one WARN line about it, because it
+can't see your backup. The line counts only while `backup.env` names no `CYEXTV_BACKUP_REMOTE`: with one,
+this repo's backup is in use, and is scheduled and checked as usual.
 
 `tv-db` is only on the network `cyextv-database`, `tv-s3` only on `cyextv-storage`. A backup that runs in a
 container and reaches them by name has to be on those. One that uses `docker exec cyextv-db` or

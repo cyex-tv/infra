@@ -20,7 +20,7 @@ repo or a chat.
 | File | For | Needs |
 |---|---|---|
 | `db.env` | `tv-db` | a strong `POSTGRES_PASSWORD` |
-| `api.env` | api | the database URL, OAuth clients, the owner, storage, the CDN URL, Stripe and Polar |
+| `api.env` | api | the database URL, OAuth clients, the owner, storage, the CDN URL, the Cloudflare purge token, Stripe and Polar |
 | `events.env` | events | the database URL |
 | `worker.env` | worker | the database URL, storage, the Cloudflare purge token, and the Stripe key and Polar access token from `api.env` |
 | `media-worker.env` | `tv-media-worker` | optional, offline screens (`docs/offline-screens.md`): the database URL, the R2 bucket, the purge token. The service starts only when this file exists |

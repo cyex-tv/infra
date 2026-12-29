@@ -269,7 +269,10 @@ else
 fi
 
 section "Backups (launch: Operations)"
-case "$(value check.env CYEXTV_BACKUP_ELSEWHERE)" in yes | true | 1) elsewhere=1 ;; *) elsewhere=0 ;; esac
+# As own_backup in finish-setup.sh: with a remote set, this repo's backup is in use.
+own=$(value check.env CYEXTV_BACKUP_ELSEWHERE)
+case "${own%%[[:space:]#]*}" in yes | true | 1) elsewhere=1 ;; *) elsewhere=0 ;; esac
+[ -z "$(value backup.env CYEXTV_BACKUP_REMOTE)" ] || elsewhere=0
 if [ "$elsewhere" = 1 ]; then
     warn "the backup is your own (CYEXTV_BACKUP_ELSEWHERE in check.env), and nothing here can see it: check that it has today's database and the pictures, and that a restore works"
 else
