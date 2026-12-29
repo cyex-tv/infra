@@ -226,8 +226,12 @@ if [ -r "$ENV_DIR/api.env" ]; then
             fail "api.env: the Stripe key or webhook secret is empty (the shop can't take payments)"
         elif [[ "$api_key" == *_test_* ]]; then
             fail "api.env: CYEX_TV_STRIPE_SECRET_KEY is a test key (payments go to the sandbox)"
+        elif ! [[ "$api_key" =~ ^[rs]k_live_ ]]; then
+            fail "api.env: CYEX_TV_STRIPE_SECRET_KEY isn't a live secret or restricted key"
         else
             pass "Stripe is set up with a live key"
+            [[ "$api_key" != sk_* ]] \
+                || printf '      note: it may do everything in the account; a restricted key is enough (platform docs/setup/owner-steps.md, Stripe)\n'
         fi
         if [ ! -r "$ENV_DIR/worker.env" ]; then
             skip "worker.env (it isn't readable)"

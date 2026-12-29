@@ -103,6 +103,14 @@ if [ -n "$stripe" ]; then
     [ "$(value worker.env CYEX_TV_STRIPE_SECRET_KEY)" = "$stripe" ] \
         || bad "worker.env: CYEX_TV_STRIPE_SECRET_KEY has to be the one in api.env, copy that line over (without it, trials promised to end and deleted accounts renew)"
     [[ "$stripe" != *_test_* ]] || soft "api.env: CYEX_TV_STRIPE_SECRET_KEY is a test key (payments go to the sandbox)"
+    # Copied from the wrong line, Stripe refuses every call: shown before the start, not at the till.
+    [[ "$stripe" =~ ^[rs]k_(live|test)_ ]] \
+        || bad "api.env: CYEX_TV_STRIPE_SECRET_KEY isn't a secret or restricted key (the publishable one doesn't work here)"
+    # Also while Polar sells: renewals, refunds and disputes of Stripe's subscribers come by webhook.
+    need api.env CYEX_TV_STRIPE_WEBHOOK_SECRET "without it nobody who pays through Stripe gets their next month"
+    hook=$(value api.env CYEX_TV_STRIPE_WEBHOOK_SECRET)
+    [ -z "$hook" ] || [[ "$hook" == *"<"* ]] || [[ "$hook" == whsec_* ]] \
+        || bad "api.env: CYEX_TV_STRIPE_WEBHOOK_SECRET isn't a webhook's signing secret"
 fi
 
 endpoint=$(value api.env CYEX_TV_S3_ENDPOINT)
@@ -156,7 +164,7 @@ provider=$(value api.env CYEX_TV_PAYMENT_PROVIDER | tr -d '[:space:]' | tr 'A-Z'
 case "${provider:-polar}" in
     stripe)
         need api.env CYEX_TV_STRIPE_SECRET_KEY
-        need api.env CYEX_TV_STRIPE_WEBHOOK_SECRET
+        [ -n "$stripe" ] || need api.env CYEX_TV_STRIPE_WEBHOOK_SECRET
         for n in MONTHLY YEARLY GIFT_MONTH GIFT_YEAR; do
             [ -n "$(value api.env "CYEX_TV_STRIPE_${n}_PRICE_ID")" ] \
                 || soft "api.env: CYEX_TV_STRIPE_${n}_PRICE_ID (that subscription or gift can't be bought)"
