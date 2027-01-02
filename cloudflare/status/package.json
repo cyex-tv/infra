@@ -1,0 +1,10 @@
+{
+  "name": "cyex-tv-status",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "status.cyex.tv Worker: minute checks, daily totals and incidents of cyex.tv.",
+  "scripts": {
+    "test": "node --test"
+  }
+}

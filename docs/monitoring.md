@@ -76,6 +76,12 @@ Nothing that runs on the server can say so. Cloudflare can: **Notifications**, *
 Alert**, a name and your email address, **Save**. It is free and tells you when the tunnel, and with it
 the server or its line, goes down and comes back.
 
+## Status page
+`https://status.cyex.tv` is what visitors see: a Cloudflare Worker (`cloudflare/status/`) that checks
+the Website, API, Event API and CDN every minute, keeps 90 days and stays up when the server is down.
+It sends no alerts; those stay with `check.sh` above and the tunnel alert. Deploying it, posting a
+note, rolling back and what it can't see: [`cloudflare/status/README.md`](../cloudflare/status/README.md).
+
 ## Still open
 - Error tracking (for example a self-hosted GlitchTip, so no data leaves for a third party). The
   JSON logs and the `api` and `storage` checks cover v1.
